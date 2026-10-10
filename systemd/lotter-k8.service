@@ -1,0 +1,16 @@
+[Unit]
+Description=Lotter K8 Web Service
+After=network.target
+
+[Service]
+Type=simple
+User=root
+# 请将 WorkingDirectory 改为您在服务器上的实际代码路径，例如 /opt/lotter-k8
+WorkingDirectory=/opt/lotter-k8
+ExecStart=/opt/lotter-k8/venv/bin/python /opt/lotter-k8/main.py web --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
