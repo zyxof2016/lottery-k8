@@ -12,6 +12,7 @@ label{display:inline-flex;flex-direction:column;gap:4px;font-size:13px;color:#5b
 .card{background:white;padding:18px;border:1px solid #dde3ed;border-radius:12px;margin:14px 0}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.muted{color:#5b677a;font-size:13px}.notice{padding:10px 12px;background:#fff5dc;border-radius:7px;font-size:14px}.error{color:#991b1b;background:#fff1f2;padding:10px 12px;border-radius:7px}
 .scroll{overflow:auto;max-height:620px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px 9px;text-align:left;border-bottom:1px solid #e2e8f0;white-space:nowrap}th{background:#edf1f7;position:sticky;top:0;z-index:1}
+#algorithm-table tr.head-row td{border-bottom:0;padding-bottom:2px}.strip{padding:2px 9px 9px;white-space:normal}.group{display:inline-flex;gap:1px;margin:0 10px 3px 0}.mini{display:inline-block;width:24px;text-align:center;font-size:12px;line-height:20px;border-radius:4px;color:#475569;background:#f1f4f8;font-variant-numeric:tabular-nums}.mini.hit{background:#b91c1c;color:white;font-weight:700}
 tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background:#eef2ff}td.num{text-align:right;font-variant-numeric:tabular-nums}
 .balls{display:flex;flex-wrap:wrap;gap:5px}.ball{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-width:40px;height:40px;border:1px solid #d4dce7;border-radius:7px;background:#f6f8fb;font-variant-numeric:tabular-nums;font-size:14px;line-height:1.1}
 .ball small{font-size:10px;color:#7b8696}.ball.in{border-color:#64748b;background:white}.ball.hit{color:#a51414;background:#fff0ed;border-color:#e8a39b;font-weight:700}.ball.out{opacity:.45}
@@ -20,7 +21,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 .pools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.pool{border:1px solid #dde3ed;border-radius:9px;padding:10px 12px}.pool h3{font-size:14px;margin:0 0 4px}.pool .ball{min-width:30px;height:28px;font-size:13px}
 .tag{display:inline-block;padding:1px 7px;border-radius:5px;background:#e8edf5;font-size:12px}.good{color:#166534}.bad{color:#991b1b}
 [v-cloak]{display:none}
-@media(max-width:700px){.pools{grid-template-columns:1fr}.grid80{grid-template-columns:repeat(8,minmax(0,1fr))}main{padding:0 10px}}
+@media(max-width:700px){#algorithm-table .minor{display:none}#algorithm-table th,#algorithm-table td{white-space:normal}.pools{grid-template-columns:1fr}.grid80{grid-template-columns:repeat(8,minmax(0,1fr))}main{padding:0 10px}}
 </style></head>
 <body><main id="app" v-cloak>
 <nav aria-label="页面导航"><a href="/">首页</a><a href="/pools" class="current">号码池与排序</a><a href="/reviews">单期复盘</a><a href="/trials">持续跟踪</a><a href="/research">研究结论</a></nav>
@@ -43,17 +44,18 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 
 <section class="card" v-if="view" id="algorithm-coverage">
 <h2>{{view.status==='settled'?'各算法：覆盖开奖号需要前多少名':'各算法本期排序'}}</h2>
-<div class="row"><label>排序方式<select v-model="algoSort" id="algo-sort"><option value="default">按算法分组</option><option v-if="view.status==='settled'" value="need20">本期全覆盖所需球数从少到多</option><option value="history">历史平均全覆盖球数从少到多</option></select></label></div>
-<p class="muted">点击一行查看该算法完整80号排序。救援与构票权衡变体只改候选池，排序与自适应融合相同。</p>
+<div class="row"><label>排序方式<select v-model="algoSort" id="algo-sort"><option value="default">按算法分组</option><option v-if="view.status==='settled'" value="need20">本期全覆盖所需球数从少到多</option><option v-if="view.status==='settled'" value="top20">本期前20名含开奖号从多到少</option><option value="history">历史平均全覆盖球数从少到多</option></select></label></div>
+<p class="muted">每个算法下方一行是本期完整80名排序，左起第1名，每10名一组<template v-if="view.status==='settled'">，红色为开奖号；红色越集中在前面，该算法本期排序越好</template>。悬停可看名次，点击查看80号方阵。救援与构票权衡变体只改候选池，排序与自适应融合相同。</p>
 <div class="scroll"><table id="algorithm-table"><thead><tr><th>算法</th>
-<template v-if="view.status==='settled'"><th v-for="k in targets">覆盖{{k}}个</th></template>
-<th>历史平均全覆盖</th><th>本期前20名</th></tr></thead>
-<tbody><tr v-for="a in sortedAlgorithms" :key="a.name" :class="{selected:a.name===algorithm}" @click="algorithm=a.name" :data-algorithm="a.name">
+<template v-if="view.status==='settled'"><th v-for="k in targets" :class="{minor:k<20}">覆盖{{k}}个</th></template>
+<th>历史平均全覆盖</th><th v-if="view.status==='settled'">前20名含开奖号</th></tr></thead>
+<tbody><template v-for="a in sortedAlgorithms" :key="a.name"><tr class="head-row" :class="{selected:a.name===algorithm}" @click="algorithm=a.name" :data-algorithm="a.name">
 <td>{{a.label}}</td>
-<template v-if="view.status==='settled'"><td v-for="k in targets" class="num">前{{a.need[k]}}名</td></template>
+<template v-if="view.status==='settled'"><td v-for="k in targets" :class="['num',{minor:k<20}]">前{{a.need[k]}}名</td></template>
 <td class="num">{{fixed(hist(a.name,20).mean)}}</td>
-<td class="num">{{a.ranking.slice(0,20).map(pad).join(' ')}}</td></tr>
-<tr class="muted"><td>均匀理论期望</td><template v-if="view.status==='settled'"><td v-for="k in targets" class="num">{{fixed(view.uniform_reference.expected_prefix[k])}}</td></template><td class="num">{{fixed(view.uniform_reference.expected_prefix[20])}}</td><td></td></tr>
+<td v-if="view.status==='settled'" class="num">{{topHits(a)}} / 20</td></tr>
+<tr class="strip-row" :class="{selected:a.name===algorithm}" @click="algorithm=a.name"><td :colspan="columns" class="strip"><span v-for="g in 8" :key="g" class="group"><span v-for="(n,i) in a.ranking.slice(g*10-10,g*10)" :key="n" class="mini" :class="{hit:drawSet.has(n)}" :title="'第'+(g*10-9+i)+'名 · 号码'+pad(n)">{{pad(n)}}</span></span></td></tr></template>
+<tr class="muted"><td>均匀理论期望</td><template v-if="view.status==='settled'"><td v-for="k in targets" :class="['num',{minor:k<20}]">{{fixed(view.uniform_reference.expected_prefix[k])}}</td></template><td class="num">{{fixed(view.uniform_reference.expected_prefix[20])}}</td><td v-if="view.status==='settled'" class="num">5.00 / 20</td></tr>
 </tbody></table></div>
 </section>
 
@@ -100,10 +102,12 @@ Vue.createApp({
   data(){return {overview:{issues:[]},view:null,issue:'',algorithm:'fusion_adaptive',algoSort:'default',prefix:40,layout:'rank',
     pools:[],poolsBusy:false,poolsMessage:'',poolSearch:'',poolSort:'size',busy:false,error:'',targets:[10,15,18,20],seq:0}},
   computed:{
+    columns(){return this.view?.status==='settled'?7:2},
     drawSet(){return new Set(this.view?.draw_numbers||[])},
     selected(){return this.view?.algorithms.find(a=>a.name===this.algorithm)},
     sortedAlgorithms(){const list=[...(this.view?.algorithms||[])];
       if(this.algoSort==='need20'&&this.view.status==='settled')list.sort((a,b)=>a.need[20]-b.need[20]);
+      if(this.algoSort==='top20'&&this.view.status==='settled')list.sort((a,b)=>this.topHits(b)-this.topHits(a)||a.need[20]-b.need[20]);
       if(this.algoSort==='history')list.sort((a,b)=>this.hist(a.name,20).mean-this.hist(b.name,20).mean);
       return list},
     balls(){if(!this.selected)return[];const rows=this.selected.ranking.map((n,i)=>({number:n,rank:i+1,hit:this.drawSet.has(n)}));
@@ -127,7 +131,7 @@ Vue.createApp({
     async load(){const seq=++this.seq,issue=this.issue;this.busy=true;this.error='';
       history.replaceState(null,'','/pools?issue='+issue);
       try{const view=await this.read('/api/recommendations/rank-coverage/'+issue);if(seq!==this.seq)return;this.view=view;
-        if(view.status!=='settled'&&this.algoSort==='need20')this.algoSort='default'}
+        if(view.status!=='settled'&&['need20','top20'].includes(this.algoSort))this.algoSort='default'}
       catch(e){if(seq===this.seq)this.error=e.message}finally{if(seq===this.seq)this.busy=false}
       this.loadPools(seq,issue)},
     async loadPools(seq,issue){this.poolsBusy=true;this.poolsMessage='';this.pools=[];
@@ -138,6 +142,7 @@ Vue.createApp({
       finally{if(seq===this.seq)this.poolsBusy=false}},
     canStep(d){const i=this.overview.issues.findIndex(x=>x.issue===this.issue);return i>=0&&this.overview.issues[i+d]!==undefined},
     step(d){const i=this.overview.issues.findIndex(x=>x.issue===this.issue);this.issue=this.overview.issues[i+d].issue;this.load()},
+    topHits(a){return a.ranking.slice(0,20).filter(n=>this.drawSet.has(n)).length},
     hist(name,k){return this.overview.report?.algorithms[name]?.targets[k]||{mean:NaN}},
     pad(n){return String(n).padStart(2,'0')},fixed(v){return Number.isFinite(v)?v.toFixed(2):'—'},
     signed(v){return (v>0?'+':'')+v.toFixed(2)},percent(v){return (v*100).toFixed(2)+'%'},

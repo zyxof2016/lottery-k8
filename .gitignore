@@ -17,3 +17,4 @@ liblottery_core.so
 lottery-server
 benchmarks/results/
 data/runtime-cache/
+data/rank_coverage/
