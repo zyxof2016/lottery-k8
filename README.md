@@ -1,190 +1,89 @@
-# 快乐8选1预测程序
+# 快乐8 选号、留档与复盘系统
 
-基于**组合数学与假设检验**的快乐8选1分析框架，拒绝用历史数据过拟合来制造虚假高命中率。
+基于**组合数学与假设检验**的快乐8分析框架，拒绝用历史数据过拟合来制造虚假高命中率。
 
 ## 核心结论（请先读）
 
+快乐8每期从80个号码中随机开出20个。在公平随机前提下：
+
 | 指标 | 数值 |
 |------|------|
-| 选1理论命中率 | **25%**（20÷80） |
-| 能否稳定超过 50% | **不能** |
-| 单注期望收益 | **-0.85 元**（投 2 元，中得 4.6 元） |
+| 任意单个号码命中率 | **25%**（20÷80），与历史开奖无关 |
+| 能否稳定超过50% | **不能** |
+| 选1单注期望收益 | **-0.85元**（投2元，中得4.6元） |
 
-快乐8每期从 80 个号码中**随机**开出 20 个。选1玩法只需你选的 1 个号码出现在这 20 个里即中奖。
+项目已做过的所有选号模型验证都没有找到可靠优势；能优化的只有**预算内的票组结构**（覆盖多少不同号码、回本概率、头奖触达），且所有结构的期望都为负。完整结论见 [已验证结论](docs/findings.md)。
 
-在公平随机前提下，**任意单个号码的命中概率恒为 25%**，与历史开奖无关。任何声称"选1命中率稳定超过 50%"的方案，本质上是以下之一：
+彩票是负期望游戏，本程序旨在帮助理解概率，而非鼓励投注。请理性购彩，切勿沉迷。
 
-1. **误解玩法**（例如把"选10中5"的指标当成选1）
-2. **小样本偶然**（投 10 期中了 6 期 ≠ 有预测能力）
-3. **历史过拟合**（用过去数据调参，回测好看但未来失效）
-4. **直接造假**
+## 主流程
 
-本程序**不做**冷热号分析、遗漏值追踪、机器学习拟合等"预测"手段。
+```text
+同步开奖 → 生成预算内票组 → 开奖前冻结留档 → 开奖后结算 → 累计复盘
+```
 
-## 程序做什么
+1. **同步开奖**：从福彩官方拉取开奖号与官方奖额，写入 `data/kl8_history.csv`。
+2. **生成票组**：首页手工生成选1～选10 的单式多注、复式、胆拖；覆盖优先、回本优先、头奖优先等结构方案只在每日冻结与持续跟踪中出现。
+3. **冻结留档**：开奖前把主推荐、票组、号码并集、配置和数据截止做摘要并加时间戳。已冻结期不重算、不补写。规则见 [冻结策略](docs/freeze-policy.md)。
+4. **结算**：按期号选择对应奖表（见 [奖表与目标](docs/prize-rules-and-objectives.md)），优先使用官方基础奖额。
+5. **复盘**：只汇总实际冻结档案，与同预算均匀对照比较。说明见 [推荐留档与复盘](docs/recommendation-reviews.md)、[持续复盘](docs/live-review.md)。
 
-1. **理论分析** — 用组合数学证明选1概率上限
-2. **蒙特卡洛模拟** — 纯随机模拟，验证命中率收敛于 25%
-3. **诚实预测** — 密码学安全随机选号（理论最优策略）
-4. **严格回测** — walk-forward 无前视偏差，用真实数据验证任何策略都无法稳定超 50%
-5. **统计检验** — 二项检验判断观测命中率是否显著偏离理论值
+| 页面 | 内容 |
+| --- | --- |
+| `/pools` | 各算法80号排序、覆盖开奖号所需名次、当期冻结号码池 |
+| `/reviews` | 单期复盘：主推荐、逐注对奖、方案对照、号码池交集 |
+| `/trials` | 持续跟踪：实际冻结多期成绩、11号与头奖试验、事前研究候选 |
+| `/research` | 研究结论：已结束研究的结论汇总、覆盖目标计算、运行新评估 |
+
+研究评估独立于主流程，用于检验新模型，结果不会改写真实记录。见 [研究评估](docs/research.md)。
 
 ## 快速开始
 
 ```bash
 pip install -r requirements.txt
+cargo build --release --locked     # 网页服务只有 Rust 一种实现
 
-# 1. 查看理论分析
-python main.py theory
-
-# 2. 蒙特卡洛模拟 10 万期
-python main.py simulate -n 100000
-
-# 3. 拉取官方开奖数据（可能需要网络环境支持）
-python main.py fetch -c 200
-
-# 4. 对真实历史数据做严格回测
-python main.py backtest -d data/kl8_history.csv
-
-# 5. 生成选1预测并自动记录（同一期号结果固定）
-python main.py predict --issue 2025150
-
-# 可选：设置自己的主种子（写入 data/config.json）
-python main.py predict --issue 2025150 --seed 123456
-
-# 6. 查看历史预测记录与命中率
-python main.py history
-
-# 7. 开奖后结算待定期号
-python main.py settle
+python main.py web --port 8000     # 浏览器打开 http://127.0.0.1:8000；首次启动生成管理员密码 data/admin-password.txt
 ```
 
-## 选1～选10 统一玩法（单式多注 / 复式 / 胆拖）
-
-支持三种投注形态，均可追溯、可回测：
-
-| 玩法 | 说明 | 示例 |
-|------|------|------|
-| 单式多注 | N 组不重叠的选K单式 | `--mode single --bets 5` |
-| 复式多号 | 选 M 个号展开为 C(M,K) 注 | `--mode compound --pool 11` |
-| 胆拖 | 胆码固定 + 拖码组合 | `--mode dantuo --bankers 2 --drags 10` |
+常用命令：
 
 ```bash
-# 方案对比（选十）
-python main.py plan --pick 10
-
-# 生成并记录（守号固定，可复现）
-python main.py predict-play --pick 10 --mode compound --pool 11 --issue 2026154
-python main.py predict-play --pick 4 --mode single --bets 5 --issue 2026154
-python main.py predict-play --pick 7 --mode dantuo --bankers 2 --drags 10 --issue 2026154
-
-# 历史回测
-python main.py backtest-play --pick 10
-python main.py backtest-play --pick 4 --mode compound --pool 5
-
-# 开奖结算与查看
-python main.py settle-play
-python main.py history-play --pick 10
+python main.py fetch -c 200                                        # 拉取开奖
+python main.py research evaluate --limit 120 --output data/research_runs/first
 ```
 
-记录保存在 `data/play_predictions.json`。同一期号+玩法+策略不会覆盖，便于长期验证。
+生成方案、保存、结算和回测都在网页中完成；命令行只有 `fetch`、`web`、`research`。主种子写在 `data/config.json`（默认 `886688`），同种子同期号结果固定。
 
-
-## 结构与覆盖数学优化器（提高命中率）
-
-不依赖任何伪造的历史拟合，利用组合覆盖与风险分散原理：
-
-- **选十分散单式11注 (22元)**：相比复式11号，头奖概率提升 **+15%**，任意奖见奖率从 **26.5% 跃升至 69.9%**。
-- **8注全盘无死角覆盖 (16元)**：100%覆盖全盘80个号码，开奖号必在票中，见奖率 **59.1%**。
-- **杠铃对冲组合 (16元)**：5注选十追头奖 + 3注选四稳回血。
+测试：
 
 ```bash
-# 运行优化分析与1974期回测
-python main.py optimize --budget 22
-
-# 生成8注全盘覆盖方案
-python main.py optimize --plan-type full_coverage_8
-
-# 生成杠铃对冲方案
-python main.py optimize --plan-type barbell_hedge
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+cargo test --release --locked
 ```
 
-## 🌐 Web 网页版（支持手机浏览器与云服务器部署）
+## 架构
 
-为了免除每次在终端敲命令的繁琐操作，系统内置了**免编译、现代化响应式的 Web 网页版**。支持在手机或电脑浏览器中：
-- 🎯 **一键智能推荐选号**（5注选十不重叠、11注分散单式、选九10码/11码、杠铃对冲等一键直达，支持复制打单文本）
-- 📊 **我的方案追踪与对奖中心**（直观展示彩票红球、当期开奖后**命中号码自动变金黄高光**、中奖金额与胜率看板一目了然）
-- 🎱 **福彩官方开奖同步**（一键从福彩官网同步最新开奖红球）
-- 🧪 **全周期 1974 期在线回测分析**
-- ⚙️ **主随机种子管理**
+常驻 Web 服务是 Rust / Axum（`target/release/lottery-server`），`python main.py web` 找到该二进制后会切换过去；评分、构票、结算、概率模拟和 bootstrap 走 Rust 计算内核。抓取、生成方案、复杂回测等仍由 Python 进程按需执行，空闲后退出。见 [Rust 迁移说明](docs/rust-migration.md)。
 
-### 1. 本地启动
-```bash
-python main.py web --port 8000
-```
-启动后在浏览器打开：`http://127.0.0.1:8000`
+| 层 | 位置 |
+|---|---|
+| CLI 入口 | `main.py` |
+| 概率、奖表、票组展开与结算 | `src/play_math.py`、`src/prizes.py`、`src/probability.py`、`src/math_model.py` |
+| 构票与结构优化 | `src/optimizer.py`、`src/play_plans.py`、`src/coverage_*.py`、`src/pool_cover.py` |
+| 冻结、档案、复盘 | `src/recommendations.py`、`src/freeze_policy.py`、`src/live_review.py` |
+| 数据与存储 | `src/fetcher.py`、`src/play_store.py`、`src/storage.py` |
+| 研究流水线 | `src/research/` |
+| 运维任务 | `src/operations.py` |
+| Web | `rust/src/main.rs`（常驻服务）、`src/web/`（Python 兼容后端与静态页面） |
+| Rust 计算内核 | `rust/src/lib.rs`，经 `src/native.py` 调用 |
 
-### 2. 云服务器 / VPS 部署（三种方式任选）
+## 文档
 
-#### 方式 A：Docker Compose 一键部署（最推荐，简单干净）
-```bash
-# 后台启动并持久化存储开奖与方案数据
-docker compose up -d
-
-# 查看日志
-docker compose logs -f
-```
-
-#### 方式 B：Linux 快速一键脚本
-```bash
-chmod +x deploy.sh
-./deploy.sh
-```
-
-#### 方式 C：Systemd 系统守护进程（开机自启）
-```bash
-# 将 systemd/lotter-k8.service 复制到系统目录
-sudo cp systemd/lotter-k8.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable lotter-k8
-sudo systemctl start lotter-k8
-```
-
-
-## 项目结构
-
-```
-lotter-k8/
-├── main.py              # CLI 入口
-├── src/
-│   ├── math_model.py    # 组合数学模型
-│   ├── simulator.py     # 蒙特卡洛模拟
-│   ├── strategies.py    # 诚实预测策略（无历史拟合）
-│   ├── backtest.py      # walk-forward 回测
-│   ├── stats.py         # 假设检验
-│   ├── fetcher.py       # 官方数据获取
-│   └── prediction_store.py  # 预测记录持久化与跟踪
-└── data/
-    ├── kl8_history.csv  # 开奖历史
-    └── predictions.json # 预测记录
-```
-
-## 为什么随机选号是最优策略？
-
-在公平彩票中，每个号码被开出的概率相等。不存在"更可能开出"的号码。
-
-- 均匀随机选号 → 长期命中率 25%
-- 固定一个号 → 长期命中率 25%
-- 追冷热号 → 长期命中率仍 25%（且回测中的"优势"是过拟合假象）
-
-**没有任何选号策略能改变 25% 这个数学事实。**
-
-## 关于"短期内超过 50%"
-
-仅投注 7 期，就有约 5% 的概率偶然达到 ≥50% 命中率。这不代表预测有效——样本越大，结果越回归 25%。
-
-运行 `python main.py simulate` 可以看到 10 万期模拟的命中率稳定在 25% 附近。
-
-## 理性购彩
-
-彩票是负期望游戏，本程序旨在帮助理解概率，而非鼓励投注。请理性购彩，切勿沉迷。
+- [已验证结论](docs/findings.md)：所有专项研究的最终结论
+- [研究评估、冻结与确认实验](docs/research.md)
+- [部署、安全与运维](docs/operations.md)：Docker、反向代理、权限、自动任务、备份恢复
+- [Rust 迁移说明](docs/rust-migration.md)
+- 专题：[冻结策略](docs/freeze-policy.md) · [奖表与目标](docs/prize-rules-and-objectives.md) · [覆盖优先](docs/coverage-budget.md) · [覆盖目标](docs/coverage-targets.md) · [小池围选](docs/pool-coverage.md) · [集中构票](docs/concentration.md) · [预算增量](docs/budget-increments.md) · [11号池回本](docs/compound11-return.md) · [11号池覆盖](docs/pool11-coverage.md) · [头奖目标](docs/jackpot-goal.md) · [号码池交集](docs/pool-intersection.md) · [多池交叉验证](docs/cross-pool-validation.md) · [排名质量](docs/rank-quality.md) · [选号准确度](docs/number-accuracy.md) · [推荐留档与复盘](docs/recommendation-reviews.md) · [持续复盘](docs/live-review.md)
+- [逐期复盘、部署与故障记录](docs/archive/)

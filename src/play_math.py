@@ -7,22 +7,13 @@ from itertools import combinations
 from math import comb
 
 from src.math_model import DRAW_COUNT, TOTAL_NUMBERS, hypergeometric_hit_prob
+from src.prizes import CURRENT, fixed_table, floating_plays
 
 BET_COST = 2.0
+MAX_EXPANDED_BETS = 10_000
 
 # 各玩法固定奖金：命中个数 -> 奖金（选十中十为浮动头奖，此处记 0）
-PRIZE_TABLE: dict[int, dict[int, float]] = {
-    1: {1: 4.6},
-    2: {2: 19.0},
-    3: {3: 53.0, 2: 3.0},
-    4: {4: 100.0, 3: 5.0, 2: 3.0},
-    5: {5: 1000.0, 4: 21.0, 3: 3.0},
-    6: {6: 3000.0, 5: 30.0, 4: 10.0, 3: 3.0},
-    7: {7: 10000.0, 6: 288.0, 5: 28.0, 4: 4.0, 0: 2.0},
-    8: {8: 50000.0, 7: 800.0, 6: 88.0, 5: 10.0, 4: 3.0, 0: 2.0},
-    9: {9: 300000.0, 8: 2000.0, 7: 200.0, 6: 20.0, 5: 5.0, 4: 3.0, 0: 2.0},
-    10: {9: 8000.0, 8: 800.0, 7: 80.0, 6: 5.0, 5: 3.0, 0: 2.0},
-}
+PRIZE_TABLE = CURRENT  # Current-rule compatibility alias; historical calls must pass issue.
 
 
 def validate_pick_n(pick_n: int) -> None:
@@ -44,9 +35,12 @@ def top_prize_prob(pick_n: int) -> float:
 def compound_bet_count(pick_n: int, pool_size: int) -> int:
     """复式选 pool_size 个号，含多少注选N单式。"""
     validate_pick_n(pick_n)
-    if pool_size < pick_n:
+    if pool_size < pick_n or pool_size > TOTAL_NUMBERS:
         raise ValueError(f"复式至少选 {pick_n} 个号码")
-    return comb(pool_size, pick_n)
+    count = comb(pool_size, pick_n)
+    if count > MAX_EXPANDED_BETS:
+        raise ValueError(f"组合注数 {count:,} 超过上限 {MAX_EXPANDED_BETS:,}")
+    return count
 
 
 def dantuo_bet_count(pick_n: int, bankers: int, drags: int) -> int:
@@ -59,7 +53,12 @@ def dantuo_bet_count(pick_n: int, bankers: int, drags: int) -> int:
     need = pick_n - bankers
     if drags < need:
         raise ValueError(f"拖码至少需要 {need} 个（当前 {drags}）")
-    return comb(drags, need)
+    if bankers + drags > TOTAL_NUMBERS:
+        raise ValueError("胆拖号码总数不能超过80")
+    count = comb(drags, need)
+    if count > MAX_EXPANDED_BETS:
+        raise ValueError(f"组合注数 {count:,} 超过上限 {MAX_EXPANDED_BETS:,}")
+    return count
 
 
 def compound_top_prize_prob(pick_n: int, pool_size: int) -> float:
@@ -86,12 +85,17 @@ def dantuo_top_prize_prob(pick_n: int, bankers: int, drags: int) -> float:
     return prob
 
 
-def single_multi_top_prize_prob(pick_n: int, bet_count: int) -> float:
-    """单式多注触达头奖（独立近似）。"""
-    p = top_prize_prob(pick_n)
+def single_multi_top_prize_prob(pick_n: int, bet_count: int, tickets=None) -> float:
+    """Actual-ticket inclusion/exclusion; count-only calls mean disjoint tickets."""
+    from src.probability import portfolio_top
+    validate_pick_n(pick_n)
     if bet_count < 1:
         return 0.0
-    return 1.0 - (1.0 - p) ** bet_count
+    if tickets is None:
+        if bet_count * pick_n > 80:
+            raise ValueError("重叠票组必须提供实际号码，不能从注数推算概率")
+        tickets = [list(range(i * pick_n + 1, (i + 1) * pick_n + 1)) for i in range(bet_count)]
+    return portfolio_top(tickets)["value"]
 
 
 def max_disjoint_bets(pick_n: int) -> int:
@@ -100,6 +104,7 @@ def max_disjoint_bets(pick_n: int) -> int:
 
 
 def expand_compound(pick_n: int, numbers: list[int]) -> list[list[int]]:
+    compound_bet_count(pick_n, len(numbers))
     return [sorted(c) for c in combinations(sorted(numbers), pick_n)]
 
 
@@ -113,46 +118,58 @@ def expand_dantuo(
     need = pick_n - len(bankers)
     if need < 1:
         raise ValueError("胆码过多")
+    dantuo_bet_count(pick_n, len(bankers), len(drags))
     return [sorted(bankers + list(c)) for c in combinations(drags, need)]
 
 
 def settle_single_bet(
-    pick_n: int, draw: set[int], ticket: list[int]
+    pick_n: int, draw: set[int], ticket: list[int], *, issue: str | None = None
 ) -> tuple[int, float, bool]:
     """
     结算一注选N单式。
 
     返回 (命中个数, 固定奖金, 是否头奖)。
-    选十中十头奖固定奖记 0，由 is_top 标记。
+    该期规则下的浮动头奖固定奖记0，由 is_top 标记。
     """
     validate_pick_n(pick_n)
     if len(ticket) != pick_n:
         raise ValueError(f"单式须有 {pick_n} 个号码")
+    if len(set(ticket)) != pick_n or any(n < 1 or n > 80 for n in ticket):
+        raise ValueError("单式号码必须为1～80内不重复整数")
     hits = sum(1 for n in ticket if n in draw)
     is_top = hits == pick_n
-    if pick_n == 10 and is_top:
+    if pick_n in floating_plays(issue) and is_top:
         return hits, 0.0, True
-    prize = PRIZE_TABLE[pick_n].get(hits, 0.0)
+    prize = fixed_table(issue)[pick_n].get(hits, 0.0)
     return hits, prize, is_top
 
 
 def settle_tickets(
-    pick_n: int, draw: set[int], tickets: list[list[int]]
+    pick_n: int, draw: set[int], tickets: list[list[int]], *, mixed: bool = False, issue: str | None = None
 ) -> dict:
     """结算一组选N单式。"""
+    from src import native
+    if native.available() and len(tickets) >= 8:
+        validate_pick_n(pick_n)
+        if not mixed and any(len(t) != pick_n for t in tickets):
+            raise ValueError(f"单式须有 {pick_n} 个号码")
+        return native.settle(draw, tickets, issue=issue)
     max_hits = 0
     top_hits = 0
     prize_fixed = 0.0
     prize_tickets = 0
+    floating_hits = 0
 
     for ticket in tickets:
-        hits, fixed, is_top = settle_single_bet(pick_n, draw, ticket)
+        n = len(ticket) if mixed else pick_n
+        hits, fixed, is_top = settle_single_bet(n, draw, ticket, issue=issue)
         max_hits = max(max_hits, hits)
+        prize_fixed += fixed
+        floating_hits += int(is_top and n in floating_plays(issue))
         if is_top:
             top_hits += 1
             prize_tickets += 1
         elif fixed > 0:
-            prize_fixed += fixed
             prize_tickets += 1
 
     return {
@@ -162,20 +179,16 @@ def settle_tickets(
         "prize_tickets": prize_tickets,
         "hit_top": top_hits > 0,
         "hit_any": top_hits > 0 or prize_fixed > 0,
+        "floating_top_hits": floating_hits,
     }
 
 
-def expected_fixed_prize_single(pick_n: int) -> float:
-    """单式选N的期望固定奖金（不含选十浮动头奖）。"""
+def expected_fixed_prize_single(pick_n: int, issue: str | None = None) -> float:
+    """该期基础固定奖期望；不含浮动奖、额外派奖和限赔调整。"""
+    validate_pick_n(pick_n)
     total = 0.0
-    for hits, prize in PRIZE_TABLE[pick_n].items():
+    for hits, prize in fixed_table(issue)[pick_n].items():
         total += hypergeometric_hit_prob(pick_n, hits) * prize
-    if pick_n == 10:
-        # 头奖另计；此处仅固定奖
-        pass
-    else:
-        # 头奖已在表中（选1-9的最高档）
-        pass
     return total
 
 

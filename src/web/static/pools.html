@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>号码池与排序 · 快乐8</title>
+<script src="/static/vendor/vue-3.5.24.js"></script>
+<style>
+*{box-sizing:border-box}body{font:15px/1.6 system-ui,sans-serif;color:#243047;background:#f4f6fa;margin:0}main{max-width:1200px;margin:20px auto;padding:0 16px}
+h1{font-size:24px;margin:8px 0}h2{font-size:18px;margin:0 0 10px}a{color:#b91c1c}
+nav{display:flex;flex-wrap:wrap;gap:8px 16px}nav a.current{font-weight:700;text-decoration:none;color:#243047}
+button,select,input{font:inherit;padding:6px 10px;border:1px solid #aeb8c8;border-radius:6px;background:white;color:inherit;min-height:40px}button{cursor:pointer}button:disabled{opacity:.5}
+label{display:inline-flex;flex-direction:column;gap:4px;font-size:13px;color:#5b677a}
+.card{background:white;padding:18px;border:1px solid #dde3ed;border-radius:12px;margin:14px 0}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.muted{color:#5b677a;font-size:13px}.notice{padding:10px 12px;background:#fff5dc;border-radius:7px;font-size:14px}.error{color:#991b1b;background:#fff1f2;padding:10px 12px;border-radius:7px}
+.scroll{overflow:auto;max-height:620px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px 9px;text-align:left;border-bottom:1px solid #e2e8f0;white-space:nowrap}th{background:#edf1f7;position:sticky;top:0;z-index:1}
+tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background:#eef2ff}td.num{text-align:right;font-variant-numeric:tabular-nums}
+.balls{display:flex;flex-wrap:wrap;gap:5px}.ball{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-width:40px;height:40px;border:1px solid #d4dce7;border-radius:7px;background:#f6f8fb;font-variant-numeric:tabular-nums;font-size:14px;line-height:1.1}
+.ball small{font-size:10px;color:#7b8696}.ball.in{border-color:#64748b;background:white}.ball.hit{color:#a51414;background:#fff0ed;border-color:#e8a39b;font-weight:700}.ball.out{opacity:.45}
+.grid80{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}.grid80 .ball{min-width:0;width:100%}
+.draw{display:flex;flex-wrap:wrap;gap:5px}.draw span{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;background:#b91c1c;color:white;font-weight:700;font-variant-numeric:tabular-nums}
+.pools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.pool{border:1px solid #dde3ed;border-radius:9px;padding:10px 12px}.pool h3{font-size:14px;margin:0 0 4px}.pool .ball{min-width:30px;height:28px;font-size:13px}
+.tag{display:inline-block;padding:1px 7px;border-radius:5px;background:#e8edf5;font-size:12px}.good{color:#166534}.bad{color:#991b1b}
+[v-cloak]{display:none}
+@media(max-width:700px){.pools{grid-template-columns:1fr}.grid80{grid-template-columns:repeat(8,minmax(0,1fr))}main{padding:0 10px}}
+</style></head>
+<body><main id="app" v-cloak>
+<nav aria-label="页面导航"><a href="/">首页</a><a href="/pools" class="current">号码池与排序</a><a href="/reviews">单期复盘</a><a href="/trials">持续跟踪</a><a href="/research">研究结论</a></nav>
+<h1>号码池与排序</h1>
+<p class="muted">每种算法每期给出完整80号排序，只使用该期以前的开奖；下面显示要取前多少名才能覆盖开奖号，以及当期实际冻结的号码池。均匀随机排序覆盖全部20个开奖号的期望是前77.14名。</p>
+<p v-if="error" class="error" role="alert">{{error}}</p>
+
+<section class="card" id="issue-picker">
+<div class="row">
+<label>期号<select v-model="issue" @change="load" :disabled="busy" id="issue-select"><option v-for="i in overview.issues" :value="i.issue">{{i.issue}}{{i.settled?'':' · 待开奖'}}</option></select></label>
+<button @click="step(1)" :disabled="busy||!canStep(1)">上一期</button><button @click="step(-1)" :disabled="busy||!canStep(-1)">下一期</button>
+<span v-if="busy" class="muted" role="status">加载中…首次计算全部历史排序约需数十秒</span>
+</div>
+<template v-if="view">
+<p class="muted">数据截止 {{view.data_cutoff}} · {{view.status==='settled'?'已开奖':'待开奖，名次和覆盖开奖后显示'}}
+<template v-if="view.frozen_fusion.available"> · 冻结档案中的融合排序 <span :class="view.frozen_fusion.matches_recomputed?'good':'bad'">{{view.frozen_fusion.matches_recomputed?'与重算一致':'与重算不一致，以冻结档案为准'}}</span></template></p>
+<div v-if="view.draw_numbers" class="draw" id="draw-numbers" aria-label="开奖号码"><span v-for="n in view.draw_numbers">{{pad(n)}}</span></div>
+</template>
+</section>
+
+<section class="card" v-if="view" id="algorithm-coverage">
+<h2>{{view.status==='settled'?'各算法：覆盖开奖号需要前多少名':'各算法本期排序'}}</h2>
+<div class="row"><label>排序方式<select v-model="algoSort" id="algo-sort"><option value="default">按算法分组</option><option v-if="view.status==='settled'" value="need20">本期全覆盖所需球数从少到多</option><option value="history">历史平均全覆盖球数从少到多</option></select></label></div>
+<p class="muted">点击一行查看该算法完整80号排序。救援与构票权衡变体只改候选池，排序与自适应融合相同。</p>
+<div class="scroll"><table id="algorithm-table"><thead><tr><th>算法</th>
+<template v-if="view.status==='settled'"><th v-for="k in targets">覆盖{{k}}个</th></template>
+<th>历史平均全覆盖</th><th>本期前20名</th></tr></thead>
+<tbody><tr v-for="a in sortedAlgorithms" :key="a.name" :class="{selected:a.name===algorithm}" @click="algorithm=a.name" :data-algorithm="a.name">
+<td>{{a.label}}</td>
+<template v-if="view.status==='settled'"><td v-for="k in targets" class="num">前{{a.need[k]}}名</td></template>
+<td class="num">{{fixed(hist(a.name,20).mean)}}</td>
+<td class="num">{{a.ranking.slice(0,20).map(pad).join(' ')}}</td></tr>
+<tr class="muted"><td>均匀理论期望</td><template v-if="view.status==='settled'"><td v-for="k in targets" class="num">{{fixed(view.uniform_reference.expected_prefix[k])}}</td></template><td class="num">{{fixed(view.uniform_reference.expected_prefix[20])}}</td><td></td></tr>
+</tbody></table></div>
+</section>
+
+<section class="card" v-if="selected" id="ranking-detail">
+<h2>{{selected.label}} · 完整80号排序</h2>
+<div class="row">
+<label>前K名<input type="number" min="1" max="80" v-model.number="prefix" id="prefix-input" style="width:90px"></label>
+<label>显示<select v-model="layout" id="layout-select"><option value="rank">按名次排列</option><option value="number">按号码1～80排列</option></select></label>
+<span v-if="view.draw_numbers" id="prefix-summary">前{{prefix}}名包含开奖号 <strong>{{prefixHits}}</strong> / 20 · 均匀期望 {{fixed(prefix/4)}}</span>
+</div>
+<p class="muted">方块上方为号码，下方为名次；红色为开奖号，灰淡为前K名之外。</p>
+<div class="grid80" id="ranking-grid"><span v-for="b in balls" :key="b.number" class="ball" :class="{hit:b.hit,in:b.rank<=prefix,out:b.rank>prefix}" :title="'号码'+pad(b.number)+' · 第'+b.rank+'名'">{{pad(b.number)}}<small>第{{b.rank}}</small></span></div>
+<p v-if="selected.winning_ranks" class="muted" id="winning-ranks">20个开奖号的名次：{{selected.winning_ranks.join(' · ')}}</p>
+</section>
+
+<section class="card" v-if="view" id="frozen-pools">
+<h2>本期实际冻结号码池</h2>
+<p v-if="poolsBusy" class="muted">读取冻结档案…</p>
+<p v-else-if="poolsMessage" class="notice">{{poolsMessage}}</p>
+<template v-else-if="pools.length">
+<div class="row"><label>筛选<input v-model="poolSearch" type="search" placeholder="方案名" id="pool-search"></label>
+<label>排序<select v-model="poolSort" id="pool-sort"><option value="size">号码数从少到多</option><option value="covered" v-if="view.draw_numbers">覆盖开奖号从多到少</option><option value="name">方案名</option></select></label></div>
+<p class="muted">共 {{pools.length}} 个方案；每个号码池是该方案全部票组的号码并集，号码按从小到大排列。</p>
+<div class="pools" id="pool-list"><article v-for="p in shownPools" :key="p.name" class="pool" :data-pool="p.name">
+<h3>{{strategyName(p.name)}}</h3>
+<p class="muted">{{p.bets}}注 / ¥{{p.cost}} · {{p.unique_numbers.length}}个号码<template v-if="view.draw_numbers"> · 覆盖开奖号 <strong>{{p.covered_winner_count}}</strong> / 20 · 均匀期望 {{fixed(p.unique_numbers.length/4)}}</template></p>
+<div class="balls"><span v-for="n in p.unique_numbers" class="ball" :class="{hit:drawSet.has(n)}">{{pad(n)}}</span></div>
+</article></div>
+</template>
+</section>
+
+<section class="card" v-if="overview.report" id="history-summary">
+<h2>历史汇总 · {{overview.report.periods}}期严格滚动（{{overview.report.first_issue}}～{{overview.report.last_issue}}）</h2>
+<p class="muted">平均需要前多少名才覆盖k个开奖号；括号内为与均匀期望之差，负数表示更少。{{overview.report.inference}}</p>
+<div class="scroll"><table id="history-table"><thead><tr><th>算法</th><th v-for="k in targets">覆盖{{k}}个</th><th>全覆盖≤70名的期数占比</th><th>全覆盖最少/最多</th><th>全覆盖Holm p</th></tr></thead>
+<tbody><tr class="muted"><td>均匀理论期望</td><td v-for="k in targets" class="num">{{fixed(overview.report.uniform_reference.expected_prefix[k])}}</td><td class="num">{{percent(overview.report.uniform_reference.probability_prefix_at_most[20][70])}}</td><td></td><td></td></tr>
+<tr v-for="(a,name) in overview.report.algorithms" :key="name" :class="{selected:name===algorithm}" @click="algorithm=name">
+<td>{{a.label}}</td><td v-for="k in targets" class="num">{{fixed(a.targets[k].mean)}} ({{signed(a.targets[k].minus_uniform_expectation)}})</td>
+<td class="num">{{percent(a.targets[20].share_at_most[70])}}</td><td class="num">{{a.targets[20].min}} / {{a.targets[20].max}}</td><td class="num">{{fixed(a.targets[20].holm_p)}}</td></tr></tbody></table></div>
+</section>
+</main>
+<script>
+Vue.createApp({
+  data(){return {overview:{issues:[]},view:null,issue:'',algorithm:'fusion_adaptive',algoSort:'default',prefix:40,layout:'rank',
+    pools:[],poolsBusy:false,poolsMessage:'',poolSearch:'',poolSort:'size',busy:false,error:'',targets:[10,15,18,20],seq:0}},
+  computed:{
+    drawSet(){return new Set(this.view?.draw_numbers||[])},
+    selected(){return this.view?.algorithms.find(a=>a.name===this.algorithm)},
+    sortedAlgorithms(){const list=[...(this.view?.algorithms||[])];
+      if(this.algoSort==='need20'&&this.view.status==='settled')list.sort((a,b)=>a.need[20]-b.need[20]);
+      if(this.algoSort==='history')list.sort((a,b)=>this.hist(a.name,20).mean-this.hist(b.name,20).mean);
+      return list},
+    balls(){if(!this.selected)return[];const rows=this.selected.ranking.map((n,i)=>({number:n,rank:i+1,hit:this.drawSet.has(n)}));
+      return this.layout==='number'?rows.sort((a,b)=>a.number-b.number):rows},
+    prefixHits(){return this.selected?this.selected.ranking.slice(0,this.prefix).filter(n=>this.drawSet.has(n)).length:0},
+    shownPools(){const q=this.poolSearch.trim().toLowerCase();const list=this.pools.filter(p=>!q||(this.strategyName(p.name)+' '+p.name).toLowerCase().includes(q));
+      const by={size:(a,b)=>a.unique_numbers.length-b.unique_numbers.length,covered:(a,b)=>b.covered_winner_count-a.covered_winner_count,name:(a,b)=>this.strategyName(a.name).localeCompare(this.strategyName(b.name),'zh')}[this.poolSort];
+      return list.sort(by)}
+  },
+  watch:{prefix(v){if(!Number.isInteger(v)||v<1)this.prefix=1;else if(v>80)this.prefix=80}},
+  async mounted(){
+    try{this.busy=true;this.overview=await this.read('/api/recommendations/rank-coverage');
+      const wanted=new URLSearchParams(location.search).get('issue');
+      this.issue=this.overview.issues.some(i=>i.issue===wanted)?wanted:this.overview.issues[0]?.issue||'';
+      if(this.issue)await this.load()}
+    catch(e){this.error=e.message}finally{this.busy=false}
+  },
+  methods:{
+    async read(url){const r=await fetch(url,{credentials:'same-origin'});let body=null;try{body=await r.json()}catch(_){}
+      if(!r.ok)throw new Error(body?.detail||('请求失败 '+r.status));return body},
+    async load(){const seq=++this.seq,issue=this.issue;this.busy=true;this.error='';
+      history.replaceState(null,'','/pools?issue='+issue);
+      try{const view=await this.read('/api/recommendations/rank-coverage/'+issue);if(seq!==this.seq)return;this.view=view;
+        if(view.status!=='settled'&&this.algoSort==='need20')this.algoSort='default'}
+      catch(e){if(seq===this.seq)this.error=e.message}finally{if(seq===this.seq)this.busy=false}
+      this.loadPools(seq,issue)},
+    async loadPools(seq,issue){this.poolsBusy=true;this.poolsMessage='';this.pools=[];
+      try{const d=await this.read('/api/recommendations/issues/'+issue+'?archive=daily');if(seq!==this.seq)return;
+        if(d.missing||d.archive_id!=='daily'){this.poolsMessage='本期没有每日冻结档案，不事后补造号码池。';return}
+        this.pools=d.strategies||[]}
+      catch(e){if(seq===this.seq)this.poolsMessage=/不存在|404/.test(e.message)?'本期没有每日冻结档案，不事后补造号码池。':e.message}
+      finally{if(seq===this.seq)this.poolsBusy=false}},
+    canStep(d){const i=this.overview.issues.findIndex(x=>x.issue===this.issue);return i>=0&&this.overview.issues[i+d]!==undefined},
+    step(d){const i=this.overview.issues.findIndex(x=>x.issue===this.issue);this.issue=this.overview.issues[i+d].issue;this.load()},
+    hist(name,k){return this.overview.report?.algorithms[name]?.targets[k]||{mean:NaN}},
+    pad(n){return String(n).padStart(2,'0')},fixed(v){return Number.isFinite(v)?v.toFixed(2):'—'},
+    signed(v){return (v>0?'+':'')+v.toFixed(2)},percent(v){return (v*100).toFixed(2)+'%'},
+    expertName(n){return {hot_number:'热号',cold_number:'冷号',omission:'遗漏',follow_last:'跟随上期',avoid_last_hot:'避开上期热号',odd_even_balance:'奇偶偏好',zone_rotation:'分区轮动'}[n]||n},
+    strategyName(n){if(n==='opt_jackpot_balanced_11'||n==='preset:jackpot_balanced_11')return '选十头奖目标 · 11种均衡单式';const cov=n.match(/^coverage:(preserve|expand):(\d+)$/);if(cov)return cov[2]+'注 · '+(cov[1]==='preserve'?'保留原覆盖减注':'保留原号再扩展');const pool=n.match(/^(?:efficiency:)?pool:(model|uniform):(\d+)$/);if(pool)return pool[2]+'球围选 · '+(pool[1]==='model'?'模型排名':'均匀对照');const wheel=n.match(/^efficiency:wheel4:(model|uniform)$/);if(wheel)return '3注轮转选四 · '+(wheel[1]==='model'?'模型排名':'均匀对照');if(n==='original:fusion_adaptive')return '原融合票组';if(n==='efficiency:compact')return '同覆盖最少注重组';const small=n.match(/^efficiency:small_prize:(\d+)$/);if(small)return small[1]+'注不重叠选四 · 少注见小奖';const single=n.match(/^pick(\d+)_single_(\d+)$/);if(single)return '选'+single[1]+' · '+single[2]+'注单式';const eff=n.match(/^efficiency:(model|uniform):(\d+)$/);if(eff)return eff[2]+'注 · '+(eff[1]==='model'?'融合排名分散':'均匀分散对照');if(n.startsWith('opt_'))return this.strategyName('preset:'+n.slice(4));const comp=n.match(/^pick(\d+)_compound_(\d+)$/);if(comp)return '选'+comp[1]+' · '+comp[2]+'码复式';if(n.startsWith('single:'))return '单专家 · '+this.expertName(n.slice(7));if(n.startsWith('without:'))return '移除 · '+this.expertName(n.slice(8));if(n.startsWith('rescue:'))return '救援 · '+this.expertName(n.slice(7));return {fusion_adaptive:'自适应融合',fusion_equal:'等权融合',rescue_all:'全部专家救援',rescue_random:'随机救援',weight_perturbed:'权重扰动','tradeoff:0':'完全侧重覆盖','tradeoff:1':'完全侧重证据','preset:disjoint_5':'5注不重叠选十','preset:disjoint_6':'6注不重叠选十','preset:disjoint_11':'11注分散选十','preset:full_coverage_8':'8注覆盖80号','preset:barbell_hedge':'杠铃组合（十+四）','preset:pick10_single_5':'首页5注选十','preset:pick9_compound_10':'选九10码复式','preset:pick9_compound_11':'选九11码复式','preset:pick10_compound_11':'选十11码复式','preset:compound11_return':'11号池回本组票（8＋1＋1＋1倍）','preset:pick7_dantuo_2b12d':'选七2胆12拖'}[n]||n}
+  }
+}).mount('#app')
+</script></body></html>

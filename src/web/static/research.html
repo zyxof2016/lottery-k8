@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研究结论 · 快乐8</title>
+<link rel="stylesheet" href="/static/review.css?v=20261107">
+<script src="/static/vendor/vue-3.5.24.js"></script>
+<script src="/static/review_common.js?v=20261107"></script>
+<script src="/static/coverage_targets.js?v=20261107"></script>
+<script src="/static/research_reports.js?v=20261107"></script>
+<style>
+body{font:15px/1.7 system-ui,sans-serif;color:#243047;background:#f4f6fa;margin:0}
+main{max-width:1150px;margin:32px auto;padding:0 20px}h1{font-size:26px}a{color:#b91c1c}
+.card{background:white;padding:24px;border:1px solid #dde3ed;border-radius:12px;margin:18px 0}
+form{display:flex;gap:16px;flex-wrap:wrap;align-items:end}label{display:flex;flex-direction:column;gap:5px}
+input{font:inherit;padding:8px;border:1px solid #aeb8c8;border-radius:6px;width:110px}
+button{font:inherit;border:0;background:#b91c1c;color:white;padding:10px 20px;border-radius:6px;cursor:pointer}
+button:disabled{opacity:.5}table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}
+th,td{text-align:left;padding:10px;border-bottom:1px solid #e4e8ef}.scroll{overflow:auto}
+.muted{color:#5b687e}#status{white-space:pre-wrap}details{margin-top:18px}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<main>
+<nav class="page-nav" aria-label="页面导航"><a href="/">首页</a><a href="/pools">号码池与排序</a><a href="/reviews">单期复盘</a><a href="/trials">持续跟踪</a><a href="/research" class="current" aria-current="page">研究结论</a></nav>
+<h1>研究结论</h1>
+<div id="reports" v-cloak>
+<section class="card" id="research-conclusions"><h2>研究结论一览</h2>
+<p>下表是已结束的历史滚动研究。每项都和同号数、同预算的均匀随机对照比较，并做多重比较校正；点名称查看完整结果。</p>
+<p v-if="historicalBusy" role="status">正在读取研究报告…</p><div v-if="historicalErrors.length" class="error" role="alert"><p v-for="message in historicalErrors">{{message}}</p><button @click="loadHistoricalReports(true)" :disabled="historicalBusy">重试未完成的研究报告</button></div>
+<div class="scroll"><table id="research-conclusion-table"><thead><tr><th>研究</th><th>回放区间</th><th>期数</th><th>是否通过替换门槛</th><th>结论</th></tr></thead><tbody>
+<tr><td><a href="/pools">各算法80号排序覆盖</a></td><td colspan="2">全部已开奖期</td><td>否</td><td>22种算法覆盖全部20个开奖号平均都要约前77名，与均匀随机的77.14名相同</td></tr>
+<tr v-for="r in researchConclusions" :key="r.id" :data-research="r.id"><td><a :href="'#'+r.id">{{r.title}}</a></td><td>{{r.range}}</td><td>{{r.periods}}</td><td>{{r.passed?'是（待未来确认）':'否'}}</td><td>{{r.conclusion}}</td></tr>
+</tbody></table></div>
+<p class="muted">历史已被反复探索，通过历史门槛也只表示值得做未来事前确认；没有任何选号规则被证明优于随机。</p></section>
+<section class="card" id="coverage-targets" aria-labelledby="coverage-targets-title">
+<h2 id="coverage-targets-title">提高覆盖率 · 先匹配目标与不同号码数</h2>
+<p>40个不同号码占80号的一半，在均匀开奖参考下平均覆盖10个开奖号；这不是“预测中了40号”，也不等于高概率覆盖15个以上。重复投注相同号码不会增加整组的不同开奖号覆盖。</p>
+<p v-if="coverageTargetsError" class="error">{{coverageTargetsError}}</p>
+<template v-if="coverageTargets">
+<div class="row"><label>至少覆盖多少个开奖号<select id="coverage-target-hits" v-model.number="coverageTargetHits"><option v-for="t in coverageTargets.targets" :value="t">{{t}} / 20（{{t*5}}%）</option></select></label><label>希望达到的参考概率<select id="coverage-target-percent" v-model.number="coverageTargetPercent"><option v-for="p in coverageTargets.percentages" :value="p">{{p}}%</option></select></label><label>当前比较的不同号码数<select id="coverage-target-size" v-model.number="coverageTargetSize"><option v-for="s in coverageTargets.options" :value="s.size">{{s.size}}号 / {{s.bets}}注选十 / {{money(s.cost)}}</option></select></label></div>
+<p id="coverage-target-current" v-if="coverageTargetSelected">{{coverageTargetSize}}号的均匀参考：平均覆盖 <strong>{{coverageTargetSelected.expected_hits}} / 20</strong>，覆盖至少{{coverageTargetHits}}个的概率为 <strong>{{prob(coverageTargetSelected.probabilities[String(coverageTargetHits)])}}</strong>。这里只计算不同开奖号覆盖，奖金要按逐注分布另算。</p>
+<div id="coverage-target-result" class="notice" v-if="coverageTargetRequirement">
+<template v-if="coverageTargetRequirement.attainable_within_70">要让“至少覆盖{{coverageTargetHits}}个”的均匀参考概率达到{{coverageTargetPercent}}%，精确最小需要 <strong>{{coverageTargetRequirement.minimum_size}}个不同号码</strong>。现有档位中最小为 <strong>{{coverageTargetRequirement.available_size}}号 / {{coverageTargetRequirement.available_bets}}注 / {{money(coverageTargetRequirement.available_cost)}}</strong>，参考概率{{prob(coverageTargetRequirement.available_probability)}}。<button @click="coverageTargetSize=coverageTargetRequirement.available_size">比较该档位</button></template>
+<template v-else>在最多70个不同号码的约束下，均匀参考无法满足此目标。即使用70号，覆盖至少{{coverageTargetHits}}个的参考概率也只有{{prob(coverageTargetRequirement.maximum_reference_probability_within_70)}}。可以调整覆盖目标或所需概率；不会推荐80号全包。</template>
+</div>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="coverage-target-tiers"><thead><tr><th>不同号码 / 最少注数</th><th>成本 / 重复位置</th><th>平均覆盖 / 20</th><th>至少{{coverageTargetHits}}个的均匀参考概率</th></tr></thead><tbody><tr v-for="s in coverageTargets.options" :key="s.size"><td>{{s.size}}号 / {{s.bets}}注</td><td>{{money(s.cost)}} / {{s.repeated_positions}}</td><td>{{s.expected_hits}}</td><td>{{prob(s.probabilities[String(coverageTargetHits)])}}</td></tr></tbody></table></div>
+<p class="muted">{{coverageTargets.note}} 最少注数按每注选十、完整覆盖所选池计算；25号等非整十档位会有必要的重复位置。上面的选择只做比较，不更改默认推荐或已有冻结；各期实际冻结的号码见<a href="/pools">号码池与排序</a>。</p>
+<a href="#cross-pool-report">查看交集、频次和去重的同球数滚动验证</a>
+</template>
+<p v-if="complementarityError" class="error">{{complementarityError}}</p>
+<details id="complementarity-study" v-if="complementarityReport?.available"><summary>本轮互补补号验证：同号数能否提高覆盖</summary>
+<p>对{{complementarityReport.payload.periods}}期历史滚动研究轨迹回放（{{complementarityReport.payload.first_issue}}～{{complementarityReport.payload.last_issue}}），固定测试4种互补规则与30/40/50号三个档位。按前{{complementarityReport.payload.development_periods}}期选择每档规则，再看后{{complementarityReport.payload.holdout_periods}}期留出；{{complementarityReport.payload.joint_comparisons}}项比较联合Holm校正。通过替换门槛的档位：<strong>{{complementarityReport.payload.historically_qualified_sizes.length?complementarityReport.payload.historically_qualified_sizes.join('、'):'无'}}</strong>。</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="complementarity-holdout"><thead><tr><th>档位 / 发展段选择</th><th>留出覆盖差：减原融合 [95% CI]</th><th>联合Holm p</th><th>减同号数均匀 [95% CI]</th><th>联合Holm p</th></tr></thead><tbody><tr v-for="k in [30,40,50]"><td>{{k}}号 · {{complementRuleName(complementarityReport.payload.selected[String(k)])}}</td><td>{{crossEffect(complementarityReport.payload.holdout_inference.comparisons['selected:'+k+'/minus_fusion'])}}</td><td>{{dec(complementarityReport.payload.holdout_inference.comparisons['selected:'+k+'/minus_fusion'].p_holm_joint,4)}}</td><td>{{crossEffect(complementarityReport.payload.holdout_inference.comparisons['selected:'+k+'/minus_uniform'])}}</td><td>{{dec(complementarityReport.payload.holdout_inference.comparisons['selected:'+k+'/minus_uniform'].p_holm_joint,4)}}</td></tr></tbody></table></div>
+<p class="muted">这是现在对61方案v4模板的滚动研究轨迹做的探索性诊断，不是当时发布的每日推荐或互补方案，也不是未探索的未来确认。区间为单项区间；校正只覆盖本次比较，不补偿此前探索。没有据此更换默认选号或给历史推荐追加成绩。</p>
+<a href="/static/research/complementarity-v1.json" download>下载全部12个候选档位、原融合/均匀对照、效应区间及输入摘要</a>
+</details>
+</section>
+<details class="card" id="research-reports"><summary>全部研究报告详情 · 11号池、交叉验证、排名质量、小池围选与少注回本</summary>
+<section v-if="pool11Report.available" class="card" id="pool11-coverage-report">
+<h2>11号池 · 同号数、同22元检验开奖号码覆盖</h2>
+<p>{{pool11Report.payload.first_issue}}～{{pool11Report.payload.last_issue}}，{{pool11Report.payload.periods}}期滚动历史比较。新候选直接按前11号命中数学习融合权重，同时比较原融合和三种预测模型。所有方案保持11个不同号码、8＋1＋1＋1倍组票、22元。</p>
+<p class="notice">{{pool11Report.payload.historically_qualified_models.length?'有候选通过历史探索门槛，仍需未来独立确认。':'没有候选通过覆盖提升门槛，原11号池选号保持不变。'}} 历史已被反复研究，末{{pool11Report.payload.final_segment_periods}}期不是未触碰的验证集。</p>
+<p>这里的覆盖率＝池内命中数÷20个开奖号；11号池均匀参考平均命中2.75个，覆盖率13.75%。调整倍投不会改变同一号码池的覆盖数；固定奖达到22元另计为回本。</p>
+<div class="scroll" tabindex="0" role="region" aria-label="11号池覆盖比较表"><table><thead><tr><th>选号规则</th><th>全量平均命中 / 20</th><th>全量开奖号覆盖率</th><th>末{{pool11Report.payload.final_segment_periods}}期平均命中</th><th>最近120期平均命中</th><th>全量池中≥5号</th><th>全量固定奖回本</th></tr></thead><tbody>
+<tr v-for="s in pool11Strategies" :key="s.name"><td>{{s.label}}</td><td>{{dec(s.full.pool_hits,3)}}</td><td>{{pct(s.full.draw_recall)}}</td><td>{{dec(s.final_segment.pool_hits,3)}}</td><td>{{dec(s.recent120.pool_hits,3)}}</td><td>{{pct(s.full.at_least5)}}</td><td>{{pct(s.full.fixed_break_even)}}</td></tr>
+<tr><td>均匀开奖理论期望</td><td>2.750</td><td>13.75%</td><td>2.750</td><td>2.750</td><td>{{pct(pool11Report.payload.uniform_reference.at_least5)}}</td><td>9.74%（基础固定奖）</td></tr>
+</tbody></table></div>
+<details><summary>末段与原守号的覆盖差及替换门槛</summary><div class="scroll" tabindex="0" role="region" aria-label="11号候选覆盖差"><table><thead><tr><th>候选</th><th>每期多覆盖 [95%区间]</th><th>联合Holm p</th><th>检验结果</th></tr></thead><tbody><tr v-for="(gate,name) in pool11Report.payload.gates" :key="name"><td>{{pool11Report.payload.strategies[name].label}}</td><td>{{crossEffect(pool11Report.payload.final_segment_inference.comparisons[name+'/pool_hits/minus_original_fixed'])}}</td><td>{{dec(pool11Report.payload.final_segment_inference.comparisons[name+'/pool_hits/minus_original_fixed'].p_holm_joint,4)}}</td><td>{{gate.reasons.join('；')}}</td></tr></tbody></table></div><p>全量与末段同时检验对原守号及均匀期望的改善；要求每期至少增加0.2个、区间下界大于0、联合Holm p&lt;0.05，且各时间块方向一致。{{pool11Report.payload.joint_comparison_count}}项比较共同校正，区间为单项区间；这不能消除此前探索的影响。</p></details>
+<p class="muted">研究回放不是这些历史期实际发布的推荐。零命中返奖也可能回本，不能计作开奖号覆盖改善；奖金、覆盖与盈利分别衡量。没有按本轮最高分自动换号。</p>
+<a href="/static/research/pool11-coverage-v1.json" download>下载完整11号池评估</a><p class="hash">报告摘要 {{pool11Report.sha256}}</p>
+</section>
+<section v-if="crossReport.available" class="card" id="cross-pool-report">
+<h2>多方案交叉验证 · 少球与覆盖的有效档位</h2>
+<p>{{crossReport.payload.first_issue}}～{{crossReport.payload.last_issue}}，{{crossReport.payload.periods}}期严格滚动；{{Object.keys(crossReport.payload.strategies).length}}条固定规则，联合{{crossReport.payload.joint_comparison_count}}项比较。包含严格交集、多数票、并集、固定大小高频池、内容去重、融合破同频、排名分层和因果选择器。</p>
+<p class="notice" id="cross-pool-gate">{{crossReport.payload.gate.qualified_sizes.length?'留出段有档位通过历史门槛，仍需未来确认。':'没有交叉规则通过联合校正及留出段提升门槛；不能称为未来最优。'}} 当前按号码数量与覆盖量给出档位，原默认方案继续保留。</p>
+<h3>可执行的固定档位 · 原融合规则完整回放</h3>
+<p class="muted">不同号码越多，平均覆盖通常越多；号码效率与“覆盖全部20号”分别展示。30号可用3注保留原覆盖，40号可用4注增加覆盖；均不保证单注中奖。下表没有按历史最高均值挑规则。</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="cross-pool-tiers"><thead><tr><th>不同号码</th><th>最少选十注数 / 成本</th><th>平均覆盖 / 20</th><th>同大小均匀期望</th><th>每号码覆盖</th><th>全20包含次数 / 率</th><th>均匀全20概率</th></tr></thead><tbody><tr v-for="k in crossSizes"><td>{{k}}号</td><td>{{Math.ceil(k/10)}}注 / {{money(Math.ceil(k/10)*2)}}</td><td>{{dec(crossReport.payload.strategies['fusion:'+k].mean.covered_winners,3)}}</td><td>{{k/4}}</td><td>{{pct(crossReport.payload.strategies['fusion:'+k].mean.pooled_precision)}}</td><td>{{crossReport.payload.strategies['fusion:'+k].mean.full_cover_count}} / {{prob(crossReport.payload.strategies['fusion:'+k].mean.full_cover_rate)}}</td><td>{{prob(crossReport.payload.uniform_reference[String(k)].full_cover_probability)}}</td></tr></tbody></table></div>
+<details><summary>交集与投票是否缩得更有效</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="cross-pool-thresholds"><thead><tr><th>池来源 / 固定门槛</th><th>平均不同号码</th><th>平均覆盖 / 20</th><th>每号码覆盖</th><th>空池比例</th><th>平均丢失原推荐开奖号</th></tr></thead><tbody><tr v-for="s in crossThresholds"><td>{{crossRuleName(s.name)}}</td><td>{{dec(s.mean.pool_size,2)}}</td><td>{{dec(s.mean.covered_winners,3)}}</td><td>{{pct(s.mean.pooled_precision)}}</td><td>{{pct(s.mean.empty_rate)}}</td><td>{{dec(s.mean.dropped_original_winners,3)}}</td></tr></tbody></table></div><p class="muted">“丢失”仅计算原融合已覆盖、筛选后被丢弃的开奖号；新补入命中另算。空交集密度为空，不当作高效缩池。原始方案高度相关，内容去重不代表得到独立预测源。</p></details>
+<details><summary>发展段选规则，再看后20%留出段</summary><p>仅用截至{{crossReport.payload.development_selected['30'].selected_using_through}}的前{{crossReport.payload.development_periods}}期选择每档位的规则；从{{crossReport.payload.holdout_first_issue}}开始，留出{{crossReport.payload.holdout_periods}}期。历史已被探索，分段检验仍不等于未来预注册确认。</p><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="cross-pool-holdout"><thead><tr><th>档位 / 发展段选出的规则</th><th>留出覆盖 / 20</th><th>匹配随机</th><th>减随机 [95% CI]</th><th>联合Holm p</th><th>减原融合 [95% CI]</th><th>联合Holm p</th></tr></thead><tbody><tr v-for="k in crossSizes"><td>{{k}}号 · {{crossRuleName(crossReport.payload.development_selected[String(k)].name)}}</td><td>{{dec(crossReport.payload.development_selected[String(k)].holdout.covered_winners,3)}}</td><td>{{dec(crossReport.payload.development_selected[String(k)].holdout.matched_uniform_hits,3)}}</td><td>{{crossEffect(crossReport.payload.development_selected[String(k)].holdout_comparisons.uniform)}}</td><td>{{dec(crossReport.payload.development_selected[String(k)].holdout_comparisons.uniform.p_holm_joint,4)}}</td><td>{{crossEffect(crossReport.payload.development_selected[String(k)].holdout_comparisons.fusion)}}</td><td>{{dec(crossReport.payload.development_selected[String(k)].holdout_comparisons.fusion.p_holm_joint,4)}}</td></tr></tbody></table></div></details>
+<details><summary>全部110条规则、固定档位与因果选择器</summary><div class="row"><label>球数档位<select id="cross-report-size" v-model.number="crossReportSize"><option :value="0">所有档位与阈值规则</option><option v-for="k in crossReport.payload.policy.sizes" :value="k">{{k}}号固定档位</option><option :value="-1">仅交集 / 多数 / 并集阈值</option></select></label></div><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="cross-pool-all-rules"><thead><tr><th>规则</th><th>平均球数 / 覆盖</th><th>每号覆盖</th><th>减同球数随机 [95% CI]</th><th>联合Holm p</th><th>减同球数原融合 [95% CI]</th><th>联合Holm p</th></tr></thead><tbody><tr v-for="s in crossRows"><td>{{crossRuleName(s.name)}}</td><td>{{dec(s.mean.pool_size,2)}} / {{dec(s.mean.covered_winners,3)}}</td><td>{{pct(s.mean.pooled_precision)}}</td><td>{{crossEffect(crossReport.payload.inference.comparisons[s.name+'/minus_uniform'])}}</td><td>{{dec(crossReport.payload.inference.comparisons[s.name+'/minus_uniform']?.p_holm_joint,4)}}</td><td>{{crossEffect(crossReport.payload.inference.comparisons[s.name+'/minus_fusion_same_size'])}}</td><td>{{dec(crossReport.payload.inference.comparisons[s.name+'/minus_fusion_same_size']?.p_holm_joint,4)}}</td></tr></tbody></table></div></details>
+<p class="muted">因果选择器只用此前120期已完成标签，每20期重评规则，未达到训练优势门槛就保留原融合。{{crossReport.payload.joint_comparison_count}}项比较共同校正；变量池逐期匹配同实际号码数，80个号码不作为80个独立开奖样本。61方案v4模板回放不冒充早期实际冻结成绩。</p>
+<div class="row"><a href="/api/recommendations/cross-pool/files/report-v1.json" download>下载完整交叉验证JSON</a><a href="/api/recommendations/cross-pool/files/trace-v1.jsonl.gz" download>下载逐期号码池、规则选择与截止轨迹</a></div><p class="hash">报告摘要 {{crossReport.sha256}}</p>
+</section>
+<section v-if="rankReport.available" class="card" id="ranking-quality-report">
+<h2>排名质量优化 · 与原融合和均匀排名对照</h2>
+<p>{{rankReport.payload.first_issue}}～{{rankReport.payload.last_issue}}，共{{rankReport.payload.periods}}期严格滚动历史探索。测试一个固定的正则化排序器，直接学习此前号码开出标签，处理专家分数共线与正反信号抵消；不是按已知开奖号重排。</p>
+<p class="notice" id="ranking-gate">{{rankReport.payload.gate.historical_pass?'候选通过历史门槛，仍须未来开奖前确认，当前默认未替换。':'候选未通过排名提升门槛，当前默认保留原模型。'}} 所有训练数据截止于对应预测期之前；排序信号未经概率校准。</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="rank-quality-comparison"><thead><tr><th>排名</th><th>Top10命中 / 20</th><th>Top20命中 / 20</th><th>Top30命中 / 20</th><th>Top40命中 / 20</th><th>开奖号平均排名（越低越前）</th><th>全包含最小前缀均值（仅复盘）</th></tr></thead><tbody><tr v-for="(s,name) in rankReport.payload.strategies"><td>{{rankModelName(name)}}</td><td>{{dec(s.mean.top10_hits,3)}}</td><td>{{dec(s.mean.top20_hits,3)}}</td><td>{{dec(s.mean.top30_hits,3)}}</td><td>{{dec(s.mean.top40_hits,3)}}</td><td>{{dec(s.mean.mean_winning_rank,3)}}</td><td>{{dec(s.mean.minimum_prefix_for_all,2)}}</td></tr><tr><td>均匀理论期望</td><td>2.500</td><td>5.000</td><td>7.500</td><td>10.000</td><td>40.500</td><td>77.14</td></tr></tbody></table></div>
+<details><summary>全部15项配对效应、95%区间与Holm校正</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="rank-quality-inference"><thead><tr><th>配对 / 指标</th><th>平均差</th><th>95% CI</th><th>Holm p</th></tr></thead><tbody><tr v-for="(s,name) in rankReport.payload.inference.comparisons"><td>{{name}}</td><td>{{dec(s.effect,4)}}</td><td>{{s.ci95?s.ci95.map(v=>dec(v,4)).join(' ～ '):'不适用'}}</td><td>{{dec(s.p_holm,4)}}</td></tr></tbody></table></div><p class="muted">mean_rank_gain为40.5减开奖号平均排名，正的配对差表示向前；TopK差的单位为每期号码数。以开奖期为推断单位，80个号码不作为80个独立样本。全部15项比较统一校正，区间为单项区间。</p></details>
+<details><summary>最近120期及四个时间块</summary><div v-for="(s,name) in rankReport.payload.strategies"><p><strong>{{rankModelName(name)}}</strong> · 最近120期Top20 {{dec(s.recent120.top20_hits,3)}}个</p><p class="muted" v-for="b in s.stability">{{b.first_issue}}～{{b.last_issue}}：Top20 {{dec(b.top20_hits,3)}}个 · Top40 {{dec(b.top40_hits,3)}}个 · 平均排名{{dec(b.mean_winning_rank,2)}}</p></div></details>
+<details><summary>固定训练规则与替换门槛</summary><p>最近{{rankReport.payload.config.weight_window}}期已完成标签，每{{rankReport.payload.config.refit_interval}}期重训；L2强度{{rankReport.payload.policy.regularization_per_number}}×训练号码数，至少{{rankReport.payload.policy.minimum_training_periods}}期才训练；未搜索种子、窗口或强度。{{rankReport.payload.policy.promotion_rule}}</p><p v-for="r in rankReport.payload.gate.reasons">{{r}}</p></details>
+<div class="row"><a href="/api/recommendations/rank-focus/files/report-v1.json" download>下载完整排名评估JSON</a><a href="/api/recommendations/rank-focus/files/trace-v1.jsonl.gz" download>下载逐期排名与训练截止轨迹</a></div><p class="hash">报告摘要 {{rankReport.sha256}}</p>
+</section>
+<section v-if="poolReport.available" class="card" id="pool-coverage-report">
+<h2>小池围选 · 尽量少球包含开奖号</h2>
+<p>20、25、30、35、40、50、60、70球固定梯度；每个池用最少选十注数覆盖，均不使用80号全包。小池追求包含更多开奖号，池内命中不等于单注中奖。</p>
+<p class="notice">全包含20个开奖号至少需要20个不同号码，但20球全包含意味着20球全选对。小池不能保证全包含；模型排名尚未证明优于随机。下表是 {{poolReport.payload.periods}} 期严格滚动历史探索，不是实际冻结成绩或模型置信度。</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>球池 / 最少注数</th><th>依据</th><th>平均包含 / 20</th><th>包含≥15号</th><th>包含≥18号</th><th>全包含次数 / 率</th><th>同大小均匀全包含概率</th><th>覆盖增量 [95% CI]</th><th>Holm p</th></tr></thead><tbody>
+<tr v-for="(entry,name) in poolReport.payload.strategies"><td>{{entry.mean.pool_size}}球 / {{entry.mean.bets}}注 / {{money(entry.mean.cost)}}</td><td>{{name.startsWith('model:')?'融合排名实验':'均匀对照'}}</td><td>{{dec(entry.mean.covered_winners)}}</td><td>{{pct(entry.mean.at_least_15)}}</td><td>{{pct(entry.mean.at_least_18)}}</td><td>{{entry.full_cover_count}} / {{prob(entry.mean.full_cover)}}</td><td>{{prob(poolReport.payload.uniform_reference[String(entry.mean.pool_size)].full_cover_probability)}}</td><td>{{poolEffect(name+'/coverage_lift')}}</td><td>{{dec(poolReport.payload.inference.comparisons[name+'/coverage_lift'].p_holm,3)}}</td></tr>
+</tbody></table></div>
+<p>沿当时模型完整排名，包含全部20个开奖号所需的最小前缀中位数为 {{poolReport.payload.minimum_prefix_summary.model['20'].median}} 球，均匀排名为 {{poolReport.payload.minimum_prefix_summary.uniform['20'].median}} 球。这是开奖后复盘指标，不能事后扩大已推荐的球池。</p>
+<details><summary>同池大小：模型减均匀的配对比较</summary><p v-for="s in poolReport.payload.pool_sizes">{{s}}球：平均包含数差 {{poolEffect('model_minus_uniform:'+s+'/coverage_lift')}} · Holm p {{dec(poolReport.payload.inference.comparisons['model_minus_uniform:'+s+'/coverage_lift'].p_holm,3)}}</p></details>
+<details><summary>最近120期与时间稳定性</summary><div v-for="(entry,name) in poolReport.payload.strategies"><p>{{name}} · 最近120期平均包含 {{dec(entry.recent120.covered_winners)}} 个；全包含 {{prob(entry.recent120.full_cover)}}</p><p class="muted" v-for="b in entry.stability">{{b.first_issue}}～{{b.last_issue}}：平均包含 {{dec(b.covered_winners)}} 个，全包含 {{prob(b.full_cover)}}</p></div></details>
+<p class="muted">{{poolReport.payload.first_issue}}～{{poolReport.payload.last_issue}}；{{poolReport.payload.inference.family_size}}项固定比较统一Holm校正，按开奖期做时间块重采样；零经验变异不输出虚假区间。所有池大小全量展示，不按历史表现选择冠军。</p>
+<button @click="downloadPoolReport">导出小池围选评估JSON</button>
+</section>
+<section v-if="efficiency.available" class="card" id="efficiency-report">
+<h2>少注见奖、回本与覆盖 · 滚动历史评估</h2>
+<p>{{efficiency.payload.first_issue}}～{{efficiency.payload.last_issue}}，共 {{efficiency.payload.periods}} 期。每期只用此前开奖选号，固定方案全量对照，没有按历史成绩挑选冠军。</p>
+<p class="notice">历史探索回放，不是实际推荐成绩或预注册确认。不同号码覆盖、见奖与回本分别评估。同覆盖减注可以节约成本，不能保证预测更多开奖号。</p>
+<p class="notice" v-if="efficiency.payload.settlement_version===2">已按期号修正基础奖表。“少注见小奖”是选四结构对照，覆盖范围更小；中奖不代表回本。固定奖回本率与净额按基础奖表计算，不含浮动奖、额外派奖和限赔调整，不能当作完整实际收益或预测优势。</p>
+<p class="notice" v-else>这是旧奖表报告，奖金与收益需使用核算版本2重新评估；号码覆盖统计不受奖表金额变化影响。</p>
+<div v-if="efficiency.payload.structure_theory?.current" id="concentration-compare">
+<h3>同为6元：分散见奖与集中回本的取舍</h3>
+<p>轮转方案将6个号码分成A、B、C三对，买AB、BC、AC三注选四，每号出现2次。当前基础奖表、均匀20/80开奖下的精确概率如下，未用历史成绩挑号码。</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>3注选四</th><th>不同号码</th><th>至少一注中奖</th><th>整组固定奖回本</th><th>平均固定奖净额</th></tr></thead><tbody><tr v-for="(s,name) in efficiency.payload.structure_theory.current"><td>{{name==='wheel'?'6号轮转集中':'12号不重叠分散'}}</td><td>{{s.coverage}}</td><td>{{pct(s.any_prize)}}</td><td>{{pct(s.fixed_break_even)}}</td><td>{{money(s.expected_fixed_net)}}</td></tr></tbody></table></div>
+<p class="notice">集中能让部分命中一起转成奖金，但覆盖号码减半，至少一注中奖的概率也更低。两种结构的平均固定奖金相同，长期期望均亏损，不能保证中奖或盈利。轮转池6号若至少开出3号，按当前基础奖表合计固定奖金至少8元；这个条件本身不保证发生，限赔调整和额外派奖未计入。</p>
+<details><summary>滚动历史回放：集中减分散（同6元预算）</summary><p v-for="(label,key) in {covered_winners:'覆盖开奖号差',any_prize:'至少一注中奖率差',fixed_break_even:'固定奖回本率差',max_ticket_hits:'单注最多命中差'}">{{label}} {{effectText('wheel_uniform_minus_disjoint/'+key)}} · Holm p {{dec(efficiency.payload.inference.comparisons['wheel_uniform_minus_disjoint/'+key].p_holm,3)}}</p><p class="muted">这是结构取舍，不能据此认定选号预测有效。</p></details>
+<details><summary>轮转方案：模型排名减均匀选号（同结构、同预算）</summary><p v-for="(label,key) in {covered_winners:'覆盖开奖号差',any_prize:'至少一注中奖率差',fixed_break_even:'固定奖回本率差'}">{{label}} {{effectText('wheel_model_minus_uniform/'+key)}} · Holm p {{dec(efficiency.payload.inference.comparisons['wheel_model_minus_uniform/'+key].p_holm,3)}}</p></details>
+</div>
+<div v-if="efficiency.payload.settlement_version===2" class="scroll" id="prize-objectives"><table><thead><tr><th>方案</th><th>成本</th><th>至少一注中奖 / 匹配随机</th><th>固定奖回本率 / 匹配随机</th><th>平均固定奖金</th><th>平均固定奖净额</th><th>固定奖ROI</th><th>回本率差 [95% CI]</th><th>Holm p</th></tr></thead><tbody><tr v-for="(entry,name) in efficiency.payload.strategies"><td>{{strategyName(name)}}</td><td>{{money(entry.mean.cost)}}</td><td>{{pct(entry.mean.any_prize)}} / {{pct(entry.mean.matched_any_prize)}}</td><td>{{pct(entry.mean.fixed_break_even)}} / {{pct(entry.mean.matched_fixed_break_even)}}</td><td>{{money(entry.mean.fixed_prize)}}</td><td>{{money(entry.mean.fixed_net)}}</td><td>{{pct(entry.mean.fixed_roi)}}</td><td>{{effectText(name+'/fixed_break_even_lift')}}</td><td>{{dec(efficiency.payload.inference.comparisons[name+'/fixed_break_even_lift'].p_holm,3)}}</td></tr></tbody></table></div>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>方案</th><th>平均注数 / 成本</th><th>不同号码</th><th>重复位置</th><th>覆盖开奖号 / 随机期望</th><th>每元覆盖</th><th>超过随机的效应 [95% CI]</th><th>Holm p</th><th>单注最多命中均值</th><th>任一中奖率 / 匹配随机</th></tr></thead><tbody>
+<tr v-for="(entry,name) in efficiency.payload.strategies"><td>{{strategyName(name)}}</td><td>{{dec(entry.mean.bets)}} / {{money(entry.mean.cost)}}</td><td>{{dec(entry.mean.coverage)}}</td><td>{{dec(entry.mean.repeated_positions)}}</td><td>{{dec(entry.mean.covered_winners)}} / {{dec(entry.mean.uniform_expected_hits)}}</td><td>{{dec(entry.mean.covered_per_yuan)}}</td><td>{{effectText(name+'/union_lift')}}</td><td>{{dec(efficiency.payload.inference.comparisons[name+'/union_lift'].p_holm,3)}}</td><td>{{dec(entry.mean.max_ticket_hits)}}</td><td>{{pct(entry.mean.any_prize)}} / {{pct(entry.mean.matched_any_prize)}}</td></tr>
+</tbody></table></div>
+<details><summary>最近120期与时间稳定性</summary><div v-for="(entry,name) in efficiency.payload.strategies"><p><strong>{{strategyName(name)}}</strong> · 最近120期平均覆盖 {{dec(entry.recent120.covered_winners)}} 个 · 单注最多命中均值 {{dec(entry.recent120.max_ticket_hits)}}</p><p class="muted" v-for="b in entry.stability">{{b.first_issue}}～{{b.last_issue}}（{{b.periods}}期）：覆盖 {{dec(b.covered_winners)}} / 随机期望 {{dec(b.uniform_expected_hits)}}；每元覆盖 {{dec(b.covered_per_yuan)}}</p></div></details>
+<details><summary>同预算模型与均匀分散的配对比较</summary><p v-for="b in [2,3,4,5]">{{b}}注：模型减均匀的平均覆盖差 {{effectText('model_minus_uniform:'+b+'/covered_winners')}} · Holm p {{dec(efficiency.payload.inference.comparisons['model_minus_uniform:'+b+'/covered_winners'].p_holm,3)}}</p></details>
+<details><summary>相对原5注融合方案的覆盖差（预算和覆盖范围不同）</summary><p v-for="b in [2,3,4,5]">{{b}}注：平均多覆盖 {{effectText('model_minus_original:'+b+'/covered_winners')}} 个开奖号 · Holm p {{dec(efficiency.payload.inference.comparisons['model_minus_original:'+b+'/covered_winners'].p_holm,3)}}</p><p class="muted">扩大号码并集带来的覆盖差属于结构收益，不能解释为模型预测优势；同时查看同预算均匀对照。</p></details>
+<p class="muted">以开奖期为统计单位；{{efficiency.payload.inference.block_length}}期时间块、{{efficiency.payload.inference.bootstrap_repeats}}次重采样、{{efficiency.payload.inference.family_size}}项比较统一 Holm 校正。区间为单项区间。任一中奖率随机对照每期 {{efficiency.payload.baselines.matched_repeats}} 次，保留完整票组重叠；不把重复模拟当作新增开奖样本。</p>
+<button @click="downloadEfficiency">导出完整评估 JSON（含配置、摘要和推断）</button>
+</section>
+</details>
+</div>
+<h2>运行新的滚动 OOS 评估</h2>
+<p class="muted">统一预算比较单专家、融合、救援及构票权衡。历史回放属于探索性研究；评分是排序证据。</p>
+<p class="muted">这些历史启发式尚未证明选号优势。新版按2025350期边界核算基础奖；旧报告保留原值，奖金与收益结论应以核算版本2的新报告为准。实际冻结的见奖率、回本率和净额见<a href="/trials">持续跟踪</a>。</p>
+<section class="card"><form id="form">
+<label>回放期数<input name="limit" type="number" value="120" min="1" max="2000" required></label>
+<label>Top-K<input name="top_k" type="number" value="30" min="11" max="80" required></label>
+<label>救援名额<input name="rescue_slots" type="number" value="3" min="0" max="29" required></label>
+<label>随机重复<input name="random_repeats" type="number" value="64" min="8" max="1024" required></label>
+<button id="run">运行评估</button></form><p id="status" role="status" aria-live="polite"></p></section>
+<section class="card"><button id="cancel" hidden>取消当前任务</button> <button id="refresh">刷新任务历史</button>
+<button id="sensitivity">窗口与权重敏感性</button> <button id="calibrate">空模型校准</button>
+<p class="muted">校准默认200次统计模拟及5次完整均匀开奖回放；可在任务历史中查看进度并下载结果。</p><div id="history"></div></section>
+<section id="results" class="card" hidden>
+<p id="summary"></p><p><a id="report">下载完整报告</a> · <a id="trace">下载逐期号码轨迹</a></p>
+<p id="award-status"></p>
+<div class="scroll"><table><thead><tr><th>策略</th><th>平均候选命中</th><th>相对均匀增量</th><th>增量95%区间</th><th>Holm p</th><th>有奖率</th><th>号码覆盖</th><th>证据保留</th><th>票面平均证据</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="muted">区间为单项时间块 t / bootstrap 保守包络区间；全部登记比较进入同一 Holm 校正族。样本不足两个时间块时只展示描述统计。</p>
+<details><summary>专家冗余、权重与时间稳定性</summary><pre id="diagnostics"></pre></details>
+<details><summary>查看某期80个号码的生存漏斗</summary>
+<form id="funnel"><label>期号<input id="issue" required></label><label>消融策略<select id="variant"></select></label><button>查看号码</button></form>
+<p id="funnel-status" role="status"></p><div class="scroll"><table><thead><tr><th>号码</th><th>提名专家</th><th>融合排名</th><th>核心</th><th>救援</th><th>候选</th><th>入票次数</th><th>去向</th><th>开奖命中</th></tr></thead><tbody id="number-rows"></tbody></table></div>
+</details>
+</section>
+<section class="card"><strong>确认实验</strong><p>通过命令行冻结配置与确认期日程，开奖前生成不可覆盖的发布包，窗口结束后一次性确认。报告包含缺失发布记录；可信模式校验官方日程证据，并要求开奖前 RFC3161 独立签名时间戳。最小效应与功效规划需预先冻结；普通本地模式会明确标记未取得独立时间证明。</p></section>
+</main>
+<script src="/static/auth.js"></script>
+<script>
+const form=document.querySelector('#form'),run=document.querySelector('#run'),status=document.querySelector('#status');
+const fmt=x=>x===null?'样本不足':Number(x).toFixed(4);
+let activeRun=null,activeJob=null;
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function loadJobHistory(){const jobs=await fetch('/api/research/jobs').then(r=>r.json());const body=document.querySelector('#history');body.replaceChildren();jobs.forEach(job=>{const row=document.createElement('p');row.append(document.createTextNode(`${new Date(job.created*1000).toLocaleString()} · ${job.kind} · ${job.status} · ${job.done}/${job.total} `));if(job.status==='completed'){const a=document.createElement('a');a.href=`/api/research/runs/${job.id}/report.json`;a.textContent='下载报告';row.append(a);if(job.kind==='evaluate'){const open=document.createElement('button');open.textContent='查看';open.onclick=()=>fetch(a.href).then(r=>r.json()).then(report=>render({report,run_id:job.id,report_url:a.href,trace_url:`/api/research/runs/${job.id}/trace.jsonl.gz`}));row.append(open)}}else if(['queued','running'].includes(job.status)){const cancel=document.createElement('button');cancel.textContent='取消';cancel.onclick=()=>authFetch(`/api/research/jobs/${job.id}/cancel`,{method:'POST'}).then(loadJobHistory);row.append(cancel)}if(job.error)row.append(document.createTextNode(job.error));body.append(row)})}
+document.querySelector('#refresh').onclick=loadJobHistory;loadJobHistory();
+document.querySelector('#cancel').onclick=()=>activeJob&&authFetch(`/api/research/jobs/${activeJob}/cancel`,{method:'POST'});
+async function submitJob(body){if(activeJob)throw new Error("已有当前任务，请等待完成或取消");const response=await authFetch('/api/research/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json();if(!response.ok)throw new Error(data.detail);activeJob=data.run_id;document.querySelector('#cancel').hidden=false;try{while(true){const job=await fetch(`/api/research/jobs/${activeJob}`).then(r=>r.json());status.textContent=`${job.kind}：${job.status}，进度 ${job.done}/${job.total}`;if(job.status==='completed'){await loadJobHistory();return {...job,run_id:activeJob,report:await fetch(job.report_url).then(r=>r.json())}}if(['cancelled','failed','interrupted'].includes(job.status))throw new Error(job.error||job.status);await pause(1500)}}finally{activeJob=null;document.querySelector('#cancel').hidden=true}}
+['sensitivity','calibrate'].forEach(kind=>document.querySelector('#'+kind).onclick=async()=>{try{const job=await submitJob({kind,limit:Number(form.elements.limit.value)});status.textContent=`${kind} 已完成，报告可从任务历史下载。`}catch(e){status.textContent=e.message}loadJobHistory()});
+form.elements.top_k.addEventListener('input',()=>{form.elements.rescue_slots.max=Number(form.elements.top_k.value)-1});
+form.addEventListener('submit',async event=>{
+ event.preventDefault();run.disabled=true;status.textContent='正在按期回放并计算配对统计…';document.querySelector('#results').hidden=true;
+ const data=Object.fromEntries(new FormData(form));Object.keys(data).forEach(k=>data[k]=Number(data[k]));
+ const limit=data.limit;delete data.limit;
+ try{
+  const payload=await submitJob({limit,config:data});render(payload);
+ }catch(error){status.textContent='评估失败：'+error.message}finally{run.disabled=false}
+});
+function render(payload){
+  const report=payload.report;document.querySelector('#summary').textContent=`${report.first_issue}～${report.last_issue}，${report.periods}期；${report.statistics.family_size}项登记比较。`;
+  document.querySelector('#award-status').textContent=report.settlement_version===2?'核算版本2：按期号基础奖表；固定奖净额不含浮动奖和额外派奖。':'旧奖表报告：号码覆盖与命中仍可查看，奖金及收益需用新版报告重新核算。';activeRun=payload.run_id;document.querySelector('#issue').value=report.first_issue;
+  const variant=document.querySelector('#variant');variant.replaceChildren();Object.keys(report.strategies).forEach(name=>{const option=document.createElement('option');option.value=name;option.textContent=name;variant.append(option)});variant.value='fusion_adaptive';document.querySelector('#number-rows').replaceChildren();
+  document.querySelector('#report').href=payload.report_url;document.querySelector('#trace').href=payload.trace_url;
+  const body=document.querySelector('#rows');body.replaceChildren();
+  Object.entries(report.strategies).forEach(([name,item])=>{
+   const stat=report.statistics.comparisons[name+'/pool_hit_lift'];const row=document.createElement('tr');
+   [name,fmt(item.mean_pool_hits),fmt(stat.effect),stat.ci95?stat.ci95.map(fmt).join(' ～ '):'样本不足',fmt(stat.p_holm),(item.any_prize_rate*100).toFixed(2)+'%',fmt(item.mean_unique_coverage),(item.mean_evidence_retention*100).toFixed(1)+'%',fmt(item.mean_ticket_evidence)].forEach(value=>{const cell=document.createElement('td');cell.textContent=value;row.append(cell)});body.append(row);
+  });
+  document.querySelector('#diagnostics').textContent=JSON.stringify({experts:report.experts,weights:report.weights,stability:Object.fromEntries(Object.entries(report.strategies).map(([k,v])=>[k,v.stability])),limitations:report.statistics.limitations},null,2);
+  document.querySelector('#results').hidden=false;status.textContent='评估完成，逐期评分、救援、构票与开奖标签已保存。';
+}
+document.querySelector('#funnel').addEventListener('submit',async event=>{
+ event.preventDefault();if(!activeRun)return;const status=document.querySelector('#funnel-status');status.textContent='正在读取号码轨迹…';
+ try{
+  const response=await fetch(`/api/research/runs/${activeRun}/numbers/${encodeURIComponent(document.querySelector('#issue').value)}?variant=${encodeURIComponent(document.querySelector('#variant').value)}`);
+  const data=await response.json();if(!response.ok)throw new Error(data.detail);
+  const body=document.querySelector('#number-rows');body.replaceChildren();
+  const reasons={ticketed:'已入票',not_selected_by_ticket_objective:'构票时未保留',replaced_by_rescue:'被救援号码替换',below_candidate_cutoff:'未进入候选池'};
+  data.numbers.forEach(item=>{const row=document.createElement('tr');row.title=JSON.stringify(item.expert_scores);[String(item.number).padStart(2,'0'),item.nominating_experts.join(', '),item.fusion_rank,item.in_core?'是':'—',item.rescued?'是':'—',item.in_candidate_pool?'是':'—',item.ticket_exposure,reasons[item.reason],item.draw_hit?'中':'—'].forEach(value=>{const cell=document.createElement('td');cell.textContent=value;row.append(cell)});body.append(row)});
+  status.textContent='已展示全部80号；将鼠标移至行上可查看各专家评分。';
+ }catch(error){status.textContent='读取失败：'+error.message}
+});
+</script>
+<script>
+Vue.createApp({mixins:[ReviewCommonMixin,CoverageTargetsMixin,ResearchReportsMixin],async mounted(){window.addEventListener('hashchange',()=>this.followResearchAnchor());await this.loadCoverageTargets();await this.loadHistoricalReports();await this.followResearchAnchor()}}).mount('#reports');
+</script>
+</html>

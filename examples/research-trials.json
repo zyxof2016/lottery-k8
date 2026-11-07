@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "enabled": false,
+  "number_study": {
+    "file": "research_runs/review-20261021-v1/source-accuracy/report-v1.json",
+    "sha256": "61d824ee5520229f4e85bf0ebd05781411a038cbc5b707236731559af5469c97"
+  },
+  "allocation_study": {
+    "file": "research_runs/review-20261021-v1/ticket-objective-report.json",
+    "sha256": "3f62d256129ffe7d123985884f0b861fc6dfa0512c90f8cda1894ac1bf1c83d6"
+  },
+  "source": {}
+}

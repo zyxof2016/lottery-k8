@@ -1,0 +1,18 @@
+{
+  "seed": 886688,
+  "warmup": 100,
+  "feature_window": 30,
+  "weight_window": 120,
+  "refit_interval": 20,
+  "weight_shrinkage": 0.75,
+  "top_k": 30,
+  "rescue_slots": 3,
+  "pick_n": 10,
+  "tickets": 5,
+  "evidence_weight": 0.5,
+  "random_repeats": 64,
+  "bootstrap_repeats": 4999,
+  "block_length": 20,
+  "stability_blocks": 4,
+  "primary_variant": "fusion_adaptive"
+}

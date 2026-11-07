@@ -21,6 +21,7 @@ class PlayMode(str, Enum):
     SINGLE_MULTI = "single_multi"
     COMPOUND = "compound"
     DANTUO = "dantuo"
+    OPTIMIZED = "optimized"
 
 
 class NumberMode(str, Enum):
@@ -47,7 +48,7 @@ class PlayPlan:
     rationale: str = ""
 
     def expanded_tickets(self) -> list[list[int]]:
-        if self.mode == PlayMode.SINGLE_MULTI:
+        if self.mode in {PlayMode.SINGLE_MULTI, PlayMode.OPTIMIZED}:
             return self.tickets
         if self.mode == PlayMode.COMPOUND:
             return expand_compound(self.pick_n, self.compound_numbers)
@@ -56,7 +57,7 @@ class PlayPlan:
         raise ValueError(f"未知玩法: {self.mode}")
 
     def display_numbers(self) -> str:
-        if self.mode == PlayMode.SINGLE_MULTI:
+        if self.mode in {PlayMode.SINGLE_MULTI, PlayMode.OPTIMIZED}:
             parts = [
                 "[" + ",".join(f"{n:02d}" for n in t) + "]" for t in self.tickets
             ]
@@ -162,6 +163,7 @@ def generate_dantuo(
     number_mode: NumberMode = NumberMode.FIXED,
 ) -> PlayPlan:
     validate_pick_n(pick_n)
+    analyze_dantuo(pick_n, banker_count, drag_count)
     need = pick_n - banker_count
     key = _seed_key(
         issue,

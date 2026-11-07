@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>单期复盘 · 快乐8</title>
+<link rel="stylesheet" href="/static/review.css?v=20261107">
+<script src="/static/vendor/vue-3.5.24.js"></script>
+<script src="/static/review_common.js?v=20261107"></script>
+<script src="/static/pool_intersection.js?v=20261031-catalog"></script>
+<script src="/static/review_controls.js?v=20261107"></script>
+</head>
+<body><a class="skip-link" href="#review-controls">跳到期号与来源选择</a><main id="app" v-cloak>
+<nav class="page-nav" aria-label="页面导航"><a href="/">首页</a><a href="/pools">号码池与排序</a><a href="/reviews" class="current" aria-current="page">单期复盘</a><a href="/trials">持续跟踪</a><a href="/research">研究结论</a></nav>
+<h1>单期复盘</h1>
+<p class="muted">按期查看开奖前实际留档的号码、票组与对奖结果。融合与历史启发式保留为实验对照，尚未证明优于随机。多期成绩见<a href="/trials">持续跟踪</a>，已结束的研究见<a href="/research">研究结论</a>。</p>
+<nav class="task-nav" aria-label="复盘任务"><a href="#current-review">本期号码</a><a href="#frozen-primary">主推荐</a><a href="#ticket-review">逐注对奖</a><a href="#strategy-comparison">比较方案</a><a href="#more-diagnostics">更多诊断</a><a href="#pool-intersection">号码池交集</a></nav>
+<p v-if="error" class="error" role="alert">{{error}}</p>
+<p v-if="reviewNotice" class="notice action-notice" role="status">{{reviewNotice}}</p>
+<section class="card" id="review-controls" aria-labelledby="review-controls-title" tabindex="-1">
+<h2 id="review-controls-title">选择期号与推荐来源</h2>
+<div class="row quick-issues"><button id="review-latest-pending" @click="openReviewIssue(latestPendingIssue)" :disabled="busy||!latestPendingIssue">最新待开奖{{latestPendingIssue?' · '+latestPendingIssue:''}}</button><button id="review-latest-settled" @click="openReviewIssue(latestSettledIssue)" :disabled="busy||!latestSettledIssue">最近已开奖{{latestSettledIssue?' · '+latestSettledIssue:''}}</button></div>
+<details class="automation-details"><summary>自动冻结状态与留档说明</summary>
+<p>自动推荐留档：<strong>{{index.enabled ? '已启用' : '未启用'}}</strong> · 最近检查 {{fmt(index.automation?.checked)}} · {{statusName(index.automation?.status)}}</p>
+<p class="muted">每日档案包含实验策略、结构预设和覆盖方案。当前预设版本2共11个预设，配合效率v4共62个方案；旧版本档案保留原有数量，不追补。自动方案用于对照，不代表已购票。期号和日期由昨日缓存推算，20:00为操作截止，未经官方日程核验。独立时间戳证明文件存在时间。正式统计确认窗口{{index.confirmation_window_configured ? '已配置' : '尚未配置'}}。</p>
+<p v-if="index.automation?.review_error" class="error" role="alert">历史复盘有待处理异常：{{index.automation.review_error}}。本期自动冻结状态按上方结果单独显示。</p>
+<p v-if="index.automation?.timestamps?.failed?.length" class="notice">独立时间戳尚有 {{index.automation.timestamps.failed.length}} 份未及时完成；以各档案的实际签署状态为准。</p>
+</details>
+<div class="row"><label>期号<select id="review-issue" v-model="issue" @change="loadIssue()"><option v-for="p in index.issues" :value="p.issue">{{p.issue}} · {{p.status==='pending'?'待开奖':p.draw_date}} · {{p.archives ? p.archives+'份档案' : p.saved_plans ? p.saved_plans+'份旧方案' : '缺档'}}</option></select></label>
+<label v-if="data.sources?.length">记录来源<select id="review-archive" v-model="archive" @change="loadIssue(true)"><option v-for="s in data.sources" :value="s.id">{{sourceName(s.kind)}} · {{fmt(s.created_at)}} · {{s.id.slice(-8)}}</option></select></label>
+<button id="review-refresh" @click="refresh" :disabled="busy">{{busy?'读取中…':'刷新数据'}}</button></div>
+<p role="status" class="muted" id="review-load-status">{{busy?'正在读取'+issue+'期，请稍候…':data.issue?'当前显示'+data.issue+'期 · '+sourceName(data.provenance?.kind):error?'档案读取失败，可刷新重试。':'正在读取可用期号…'}}</p>
+</section>
+<section v-if="data.missing" class="card notice">{{data.message}}</section>
+<template v-else-if="data.detail">
+<section class="card" id="current-review" :aria-busy="busy">
+<h2>{{data.issue}} 期 · {{data.draw_numbers ? '已开奖复盘' : '开奖前推荐档案'}}</h2>
+<p v-if="data.draw_numbers" class="nums winner-text">开奖号：{{nums(data.draw_numbers)}}</p><p v-else>等待官方开奖同步。命中、漏号和奖金暂不计算。</p>
+<p class="archive-status">{{data.draw_numbers?"已开奖 · 命中及奖金按实际票组计算":"待开奖 · 暂无命中及奖金结果"}}</p>
+<label>当前方案<select id="current-strategy" :value="data.strategy" @change="selectStrategy($event.target.value)" :disabled="busy"><option v-for="s in data.strategies" :value="s.name">{{strategyName(s.name)}} · {{s.bets}}注 / {{money(s.cost)}}</option></select></label>
+<details class="archive-evidence"><summary>冻结凭证、来源说明与导出</summary><p class="notice">{{provenanceText}}</p>
+<p v-if="data.provenance.history_validation" class="notice" id="archive-history-validation">{{data.provenance.history_validation.note}}</p>
+<p v-if="data.correction" class="notice" id="settlement-correction">已应用核算版本2更正：{{data.correction.reason}}。原复盘摘要 {{data.correction.original_review_sha256}}。<a v-if="data.correction.file" :href="'/api/recommendations/files/'+data.correction.file" download>下载核算更正JSON</a><span v-else>更正待自动落盘。</span></p>
+<p class="muted" v-if="data.provenance.published_at">留档时间 {{fmt(data.provenance.published_at)}} · 输入截止 {{data.provenance.data_cutoff}} · 操作截止 {{fmt(data.provenance.operational_cutoff)}}<br>独立签署时间 {{fmt(data.provenance.timestamp?.signed_at)}} · 复盘{{data.provenance.review_persisted ? '已落盘且不可覆盖' : '待自动落盘或为旧记录即时统计'}}</p>
+<p class="hash" v-if="data.provenance.sha256">原始档案 SHA-256：{{data.provenance.sha256}}</p>
+<div class="row"><a v-if="rawFile" :href="rawFile" download>下载原始冻结 JSON</a><a v-if="rawFile && data.provenance.timestamp" :href="rawFile+'.tsr'" download>下载独立时间戳</a><a v-if="reviewFile" :href="reviewFile" download>{{data.correction?'下载原始复盘（更正前）':'下载完整落盘复盘'}}</a><button @click="downloadJSON">导出当前策略复盘 JSON</button><button @click="downloadCSV">导出 80 号明细 CSV</button></div>
+</details></section>
+<section v-if="data.primary_recommendation" class="card" id="frozen-primary">
+<h2>开奖前冻结的主推荐</h2>
+<p>算法版本 {{data.primary_recommendation.version}} · {{strategyName(data.primary_recommendation.strategy)}} · {{data.primary_recommendation.bets}}注 / {{money(data.primary_recommendation.cost)}} · {{data.primary_recommendation.coverage}}个不同号码 · 重复位置{{data.primary_recommendation.repeated_positions}}。</p>
+<p class="nums" id="frozen-primary-numbers">{{nums(data.primary_recommendation.numbers)}}</p>
+<div v-if="data.primary_review" id="primary-loss-review">
+<p v-if="data.primary_review.status==='pending'" class="notice">主推荐待开奖，命中、漏号和奖金暂不计算。</p>
+<template v-else>
+<p id="primary-result-summary"><strong>主推荐覆盖{{data.primary_review.covered_winner_count}} / 20个开奖号，漏{{data.primary_review.missed_winner_count}}个。</strong>逐注命中{{data.primary_review.ticket_hits.join('、')}}；基础奖金{{money(data.primary_review.total_prize)}}，净额{{money(data.primary_review.net_profit)}}。</p>
+<p class="muted">入选号码本期命中比例{{pct(data.primary_review.observed_precision)}}；开奖号覆盖率{{pct(data.primary_review.observed_draw_coverage)}}；同号数均匀期望{{data.primary_review.uniform_expected_hits}}个；额外重复位置{{data.primary_review.repeated_positions}}。</p>
+<p class="nums winner-text">已覆盖：{{nums(data.primary_review.covered_winners)}}</p>
+<p>漏号定位：池内构票未分配{{data.primary_review.loss_stages.candidate_not_ticketed.length}}个，未进候选池{{data.primary_review.loss_stages.outside_candidate_pool.length}}个，证据不足{{data.primary_review.loss_stages.unknown_evidence.length}}个。</p>
+<details id="primary-missed-ranks"><summary>查看{{data.primary_review.missed_winner_count}}个漏号的冻结排名与筛选理由</summary><p class="nums" v-for="n in data.primary_review.missed_winners" :key="n.number">{{pad(n.number)}} · 融合排名{{val(n.fusion_rank)}}：{{n.reason}}</p><p v-if="!data.primary_review.missed_winner_count">本期全部20个开奖号均在主推荐并集中；仍需按逐注结果核算奖金。</p></details>
+</template><p class="muted">{{data.primary_review.note}}</p>
+</div>
+<button id="copy-primary-numbers" @click="copyReviewNumbers(data.primary_recommendation.numbers,'主推荐并集')">复制主推荐号码</button>
+<p>{{data.primary_recommendation.rationale}} 新增号码：{{nums(data.primary_recommendation.added_numbers)}}；丢失原号：{{nums(data.primary_recommendation.dropped_numbers)}}。</p>
+<p class="notice" v-if="data.primary_recommendation.fallback">预算回退：本期无法同时满足最多4注及保留原号码，请核对本期实际成本。</p>
+<p class="muted">{{data.primary_recommendation.note}}</p>
+<button @click="viewTickets(data.primary_recommendation.strategy)" :disabled="busy">查看主推荐实际票组与理由</button>
+<details><summary>冻结的主方案选择规则</summary><p>{{data.primary_recommendation.selection_rule}}</p><p>预测优势已确立：{{data.primary_recommendation.prediction_advantage_established?'是':'否'}}。这项结构优化不代表中奖保证。</p></details>
+</section>
+<section class="card" id="selected-result" :aria-busy="busy"><h2>{{strategyName(data.strategy)}} · 覆盖与重复</h2>
+<p class="muted" v-if="data.detail.rationale">{{data.detail.rationale}} · {{data.detail.number_mode==='fixed'?'守号固定':'按期换号'}}</p>
+<div class="metrics"><div class="metric">实际展开注数<strong>{{stats.bets}}</strong>成本 ¥{{stats.cost}}</div><div class="metric">不同推荐号码<strong>{{stats.coverage_count}} / 80</strong>总号码位置 {{stats.total_number_positions}}</div><div class="metric">额外重复位置<strong>{{stats.repeated_number_positions}}</strong>重复号码 {{stats.numbers_repeated}} 个</div><div class="metric">覆盖开奖号<strong>{{val(stats.covered_winner_count)}} / 20</strong>均匀随机期望 {{stats.uniform_expected_covered_winners}}</div><div class="metric">单注最多命中<strong>{{val(stats.max_ticket_hits)}}</strong>中奖 {{val(stats.prize_tickets)}} 注</div><div class="metric">固定奖金<strong>{{money(stats.fixed_prize)}}</strong>浮动头奖 {{val(stats.floating_top_tickets)}} 注</div></div>
+<p class="muted">重复位置 = 所有注的号码位置数 − 不同号码数；次数按完整票组计算，复式/胆拖不是只看预览。重复整注 {{stats.duplicate_tickets}} 注。固定奖金不含该期规则下选九/选十的浮动奖金。</p>
+<p id="prize-settlement">适用奖表 {{data.detail.rules?.version}} · {{data.detail.prize_basis==='official_base_awards'?'已核对当期官方基础奖额':'按期号基础奖表核算，未核实限赔调整'}}。基础奖金 {{money(stats.total_prize)}} · 净额 {{money(stats.net_profit)}} · {{stats.break_even===null?'待开奖或浮动奖额待核实':stats.profitable?'超过成本':stats.break_even?'刚好回本':'未回本'}}。不含额外派奖，金额为税前。<a v-if="data.detail.rules?.notice_url" :href="data.detail.rules.notice_url" target="_blank" rel="noopener">规则变更公告</a></p>
+<p class="nums">推荐号码：{{nums(stats.unique_numbers)}}</p><button id="copy-selected-numbers" @click="copyReviewNumbers(stats.unique_numbers,'当前方案并集')">复制当前方案号码</button>
+<template v-if="data.draw_numbers"><p class="nums winner-text">已覆盖开奖号：{{nums(stats.covered_winners)}}</p><p class="nums">未覆盖开奖号：{{nums(stats.uncovered_winners)}}</p><p class="nums muted">推荐但未开出：{{nums(stats.recommended_nonwinners)}}</p>
+<p v-if="stats.covered_winner_count>0 && stats.prize_tickets===0" class="notice">本方案覆盖了 {{stats.covered_winner_count}} 个开奖号，各注命中数均不在对应玩法的中奖档位。具体分布见下方；这只能说明本期票组结果，不能证明下期集中选号更有效。</p>
+<p v-for="(count,reason) in stats.missed_winners_by_reason">{{index.reason_labels?.[reason] || reason}}：{{count}} 个未覆盖开奖号</p></template>
+<p class="muted">{{data.detail.explanation_limit}}</p></section>
+<section class="card" id="ticket-section" :aria-busy="busy"><h2 id="ticket-review" tabindex="-1">逐注对奖</h2><p class="muted">逐注列出推荐号码、命中号码和该玩法的中奖命中数。命中越少不一定越差：部分玩法中 0 个也有固定奖金。</p><div class="row"><button @click="ticketPage=Math.max(0,ticketPage-1)" :disabled="ticketPage===0">上一页</button><span>第 {{ticketPage+1}} / {{Math.ceil(data.detail.tickets.length/50)}} 页 · 每页 50 注</span><button @click="ticketPage++" :disabled="(ticketPage+1)*50>=data.detail.tickets.length">下一页</button></div><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>注</th><th>玩法</th><th>推荐号码</th><th>命中号码</th><th>命中数</th><th>该玩法中奖命中数</th><th>对奖结果</th><th>基础奖金额</th></tr></thead><tbody><tr v-for="t in ticketRows"><td>{{t.index}}</td><td>选{{t.pick_n}}</td><td class="nums">{{nums(t.numbers)}}</td><td class="nums winner-text">{{nums(t.hit_numbers)}}</td><td>{{val(t.hits)}}</td><td>{{t.prize_hit_counts.join(' / ')}}</td><td>{{t.result==='pending'?'待开奖':t.result==='floating_top'?'浮动头奖':t.result==='fixed_prize'?'固定奖金 ¥'+t.fixed_prize:'未达到该玩法中奖命中数'}}</td><td>{{money(t.total_prize)}}</td></tr></tbody></table></div></section>
+<section class="card" id="strategy-comparison">
+<h2>本份档案的方案对照</h2>
+<p>各策略实际推荐号码直接列在下方。<span class="winner-text">红色带 ✓</span> 表示本期开奖已开出；待开奖时只显示推荐号码。</p>
+<p class="muted">这里展示完整实际票组的号码并集，不能当作一注购买；点击“查看完整票组”可查看每一注及对奖结果。各预设预算不同，覆盖量和奖金不能直接用来判定预测能力。</p>
+<div class="row strategy-tools"><label>搜索方案<input id="strategy-search" v-model="strategySearch" type="search" placeholder="策略名，例如：模型、均匀、选四"></label><label>单期成本上限<select id="strategy-max-cost" v-model.number="strategyMaxCost"><option :value="0">不限</option><option :value="4">4元以内</option><option :value="8">8元以内</option><option :value="20">20元以内</option></select></label><button @click="strategySearch='';strategyMaxCost=0" :disabled="!strategySearch&&!strategyMaxCost">重置筛选</button></div>
+<p class="muted" id="strategy-result-count" role="status">已显示{{visibleStrategies.length}}个 · 筛选匹配{{filteredStrategies.length}} / 共{{data.strategies.length}}个方案 · 保持原档案顺序</p><p v-if="!filteredStrategies.length" class="notice">没有符合条件的方案，请调整搜索词或成本上限。</p>
+<div class="strategy-numbers" role="region" aria-label="各策略实际推荐号码" tabindex="0">
+<article v-for="s in visibleStrategies" :key="s.name" class="strategy-number-card" :class="{selected:s.name===data.strategy}" :data-strategy="s.name">
+<div class="strategy-number-header"><button @click="selectStrategy(s.name)" :disabled="busy">{{strategyName(s.name)}}</button><span class="muted">{{s.bets}} 注 · ¥{{s.cost}} · {{s.coverage_count}} 个不同号码</span></div>
+<p class="muted">{{s.name.includes('wheel4')?'目标：整组固定奖回本；覆盖更小、见奖率更低':s.name.includes('small_prize')?'目标：少注见小奖；中奖不等于回本':s.name.startsWith('preset:')?'结构对照；无选号预测优势':'实验对照；未证明选号优势'}}</p>
+<p class="muted">实际推荐号码<span v-if="data.draw_numbers"> · 已覆盖 {{s.covered_winner_count}} / 20 个开奖号</span><span v-else> · 待开奖</span></p>
+<p class="muted">额外重复 {{s.repeated_number_positions}} 个位置 · 每元覆盖 {{dec(s.coverage_count/s.cost)}} 个不同号码</p>
+<div class="number-balls"><span v-for="n in s.unique_numbers" :key="n" class="number-ball" :class="{hit:isDrawNumber(n)}" :aria-label="numberLabel(n)" :title="numberLabel(n)">{{pad(n)}}<small v-if="isDrawNumber(n)" aria-hidden="true">✓</small></span></div>
+<p v-if="data.draw_numbers" class="muted nums">未覆盖开奖号：{{nums(s.uncovered_winners)}}</p>
+<p v-if="data.draw_numbers" class="muted">基础奖金 {{money(s.total_prize)}} · 净额 {{money(s.net_profit)}} · {{s.break_even===null?'浮动奖待核实':s.profitable?'超过成本':s.break_even?'刚好回本':'未回本'}}（不含额外派奖）</p>
+<button @click="viewTickets(s.name)" :disabled="busy">查看完整票组{{data.draw_numbers?'与对奖':''}}</button>
+</article>
+</div>
+<button v-if="filteredStrategies.length>12" id="strategy-show-all" @click="strategyShowAll=!strategyShowAll">{{strategyShowAll?'收起为前12个方案':'展开全部'+filteredStrategies.length+'个匹配方案'}}</button>
+<details><summary>展开覆盖、重复次数与奖金指标对照表</summary>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>策略</th><th>注数 / 成本</th><th>覆盖 / 80</th><th>覆盖开奖号 / 20</th><th>重复位置</th><th>最大单号次数</th><th>单注最多命中</th><th>中奖注数</th><th>固定奖金</th></tr></thead><tbody>
+<tr v-for="s in filteredStrategies" :class="{selected:s.name===data.strategy}"><td><button @click="selectStrategy(s.name)" :disabled="busy">{{strategyName(s.name)}}</button></td><td>{{s.bets}} / ¥{{s.cost}}</td><td>{{s.coverage_count}}</td><td>{{val(s.covered_winner_count)}}</td><td>{{s.repeated_number_positions}}</td><td>{{s.max_exposure}}</td><td>{{val(s.max_ticket_hits)}}</td><td>{{val(s.prize_tickets)}}</td><td>{{money(s.fixed_prize)}}</td></tr>
+</tbody></table></div></details></section>
+<details class="card" id="more-diagnostics"><summary>更多诊断 · 档位、覆盖关系、80球排名与号码漏斗</summary>
+<section v-if="data.budget_curve" class="card" id="issued-budget-curve">
+<h2>本期实际冻结档位 · 号码覆盖与奖金分别比较</h2>
+<p v-if="currentBudgetTier" id="current-capacity-audit">当前{{currentBudgetTier.bets}}注选十共有{{currentBudgetTier.capacity.number_positions}}个号码位置，实际覆盖{{currentBudgetTier.size}}个不同号码，重复位置{{currentBudgetTier.capacity.repeated_positions}}。<strong v-if="currentBudgetTier.capacity.attains_capacity">已达到这些逐注位置的并集上界，继续去重无法再增加不同号码。</strong><template v-else>若允许扩大号码池，在相同注数下最多还能增加{{currentBudgetTier.capacity.capacity_gap}}个不同号码。</template></p>
+<p class="notice">{{data.budget_curve.selection_rule}} 覆盖了多个开奖号仍可能没有高奖档：逐注命中数与整组不同号码覆盖分别查看。</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="issued-budget-tiers"><thead><tr><th>实际方案 / 不同号码</th><th>注数 / 成本</th><th>覆盖开奖号 / 均匀期望</th><th>单注最多命中 / 重复位置</th><th>基础奖金 / 净额</th><th>实际号码</th></tr></thead><tbody><tr v-for="r in data.budget_curve.rows" :key="r.size" :data-size="r.size"><td>{{r.size}}号 · {{strategyName(r.name)}}</td><td>{{r.bets}} / {{money(r.cost)}}</td><td>{{val(r.covered_winner_count)}} / {{r.uniform_expected_hits}}</td><td>{{val(r.max_ticket_hits)}} / {{r.capacity.repeated_positions}}</td><td>{{money(r.total_prize)}} / {{money(r.net_profit)}}</td><td><button @click="viewTickets(r.name)" :disabled="busy">查看冻结票组</button></td></tr></tbody></table></div>
+<details><summary>本期新增号码、增加命中与丢弃号码</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="issued-budget-steps"><thead><tr><th>档位</th><th>成本差 / 覆盖差</th><th>新增号码</th><th>新增命中</th><th>丢失原号 / 其中命中</th><th>净额差</th></tr></thead><tbody><tr v-for="s in data.budget_curve.steps" :key="s.from_size+'-'+s.to_size" :data-step="s.from_size+'-'+s.to_size"><td>{{s.from_size}}→{{s.to_size}}号</td><td>{{money(s.cost_delta)}} / {{val(s.hit_delta)}}</td><td class="nums">{{nums(s.added_numbers)}}</td><td class="nums winner-text">{{nums(s.added_winners)}}</td><td class="nums">{{nums(s.dropped_numbers)}} / {{nums(s.dropped_winners)}}</td><td>{{money(s.net_delta)}}</td></tr></tbody></table></div></details>
+</section>
+<section v-if="data.coverage_options" class="card" id="coverage-frontier">
+<h2>更少注，保留原覆盖再增加号码</h2>
+<p>本档案原融合：{{data.coverage_options.baseline.bets}}注 / {{money(data.coverage_options.baseline.cost)}}，覆盖{{data.coverage_options.baseline.coverage_count}}个不同号码<span v-if="data.draw_numbers">、{{data.coverage_options.baseline.covered_winner_count}}个开奖号，基础奖金{{money(data.coverage_options.baseline.total_prize)}}，净额{{money(data.coverage_options.baseline.net_profit)}}</span>。</p>
+<p class="notice">下表只列本档案实际冻结、注数更少且完整保留原号码并集的方案。包含关系可保证不同开奖号覆盖不减少；新增号码可能未开出，逐注奖金及收益可能变差。覆盖数与中奖注数分别衡量。</p>
+<div v-if="data.coverage_options.options.length" class="scroll"><table><thead><tr><th>已冻结方案</th><th>注数 / 成本</th><th>不同号码 / 新增</th><th>丢失原号</th><th>覆盖开奖号 / 比原多</th><th>基础奖金 / 净额</th><th>查看实际票组</th></tr></thead><tbody><tr v-for="s in data.coverage_options.options"><td>{{strategyName(s.name)}}</td><td>{{s.proposed_bets}} / {{money(s.proposed_cost)}}</td><td>{{s.proposed_coverage}} / +{{s.added_numbers.length}}</td><td>{{s.dropped_numbers.length}}</td><td>{{val(s.proposed_covered_winners)}} / {{val(s.covered_winner_delta)}}</td><td>{{money(s.total_prize)}} / {{money(s.net_profit)}}</td><td><button @click="selectStrategy(s.name)" :disabled="busy">查看号码与理由</button></td></tr></tbody></table></div>
+<p v-else>本档案没有已发布的少注保留方案；不会补造过去推荐。下方若有同覆盖重组预览，只作结构试算。</p>
+<p class="muted">{{data.coverage_options.selection_rule}} 预算相同且号码并集被另一方案完整包含时，保留覆盖更大的方案；单注奖金仍需独立比较。</p>
+</section>
+<section v-if="data.coverage_comparison" class="card" id="coverage-comparison">
+<h2>当前票组与原融合的覆盖关系</h2>
+<p>{{data.coverage_comparison.original_bets}}注 / {{data.coverage_comparison.original_coverage}}号 → {{data.coverage_comparison.proposed_bets}}注 / {{data.coverage_comparison.proposed_coverage}}号，节省{{money(data.coverage_comparison.saved_cost)}}。原号保留{{data.coverage_comparison.retained_numbers.length}}个，新增{{data.coverage_comparison.added_numbers.length}}个，丢失{{data.coverage_comparison.dropped_numbers.length}}个。</p>
+<p class="nums">新增号码：{{nums(data.coverage_comparison.added_numbers)}}</p><p v-if="data.coverage_comparison.dropped_numbers.length" class="nums">丢失原号：{{nums(data.coverage_comparison.dropped_numbers)}}</p>
+<p v-if="data.draw_numbers">本期不同开奖号覆盖：{{data.coverage_comparison.original_covered_winners}} → {{data.coverage_comparison.proposed_covered_winners}}；新增命中的开奖号：{{nums(data.coverage_comparison.extra_hit_numbers)}}。</p>
+<p class="notice">{{data.coverage_comparison.preserves_original_union?'保留了原号码并集，集合关系保证不同开奖号覆盖不减少。':'本票组没有保留原并集，不能保证相对原方案覆盖不减少。'}} {{data.coverage_comparison.note}}</p>
+<p class="muted">对照来源：{{data.coverage_comparison.basis==='same_frozen_archive_actual_fusion_baseline'?'同一原始冻结档案的实际融合票组':'本次生成时仅用历史输入计算的原融合对照，不代表过去已发布成绩'}}。</p>
+</section>
+<section class="card" id="cross-pool-current" v-if="data.cross_pool">
+<h2>本期实际冻结池 · 固定交叉规则诊断</h2>
+<p>本档案实际{{data.cross_pool.source_pool_count}}个来源池，按内容去重后{{data.cross_pool.family_counts.distinct_schemes}}个。<span v-if="data.draw_numbers">命中对照{{data.issue}}期开奖结果。</span><span v-else>等待开奖，暂不计算命中。</span></p><p class="notice">{{data.cross_pool.note}}</p>
+<div class="row"><label>规则<select id="cross-current-method" v-model="crossCurrentMethod"><option value="fusion">原融合排名</option><option value="experts_frequency">7单模型频次 · 同频号码升序</option><option value="experts_fusion_tie">7单模型频次 · 融合同频</option><option value="fusion_family_frequency">3融合方案频次</option><option value="all_schemes_frequency">本档案全部方案频次</option><option value="distinct_schemes_frequency">内容去重后频次</option><option value="stratified">排名分层</option><option value="threshold">所有交集 / 多数 / 并集阈值</option></select></label></div>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="cross-current-rows"><thead><tr><th>规则 / 实际球数</th><th>候选号码（✓为本期开出）</th><th>覆盖开奖号 / 20</th><th>原融合命中被丢弃</th><th>漏掉的开奖号</th></tr></thead><tbody><tr v-for="s in crossCurrentRows"><td>{{crossRuleName(s.name)}} · {{s.pool_size}}号<span v-if="s.over_70_reference_only">（大池参照）</span></td><td><div class="number-balls"><span v-for="n in s.pool_numbers" :key="n" class="number-ball" :class="{hit:isDrawNumber(n)}">{{pad(n)}}<small v-if="isDrawNumber(n)">✓</small></span></div><span v-if="!s.pool_size">空池</span></td><td>{{val(s.covered_winner_count)}}</td><td class="nums">{{nums(s.dropped_original_winners)}}</td><td class="nums">{{nums(s.uncovered_winners)}}</td></tr></tbody></table></div>
+</section>
+<p class="card muted" id="rank-quality-moved">各算法80号排序、开奖号所在名次及覆盖全部开奖号需要的前缀，统一在<a :href="'/pools?issue='+data.issue">号码池与排序</a>查看。</p>
+<section class="card" id="fusion-ranking" v-if="data.number_explanation">
+<h2>80球融合排名 · 入选与淘汰依据</h2>
+<div class="row"><label>当前策略<select :value="data.strategy" @change="selectStrategy($event.target.value)" :disabled="busy" id="ranking-strategy"><option v-for="s in data.strategies" :value="s.name">{{strategyName(s.name)}}</option></select></label>
+<label>排序<select v-model="numberSort" id="number-sort"><option value="fusion">融合排名从高到低</option><option value="number">号码从小到大</option></select></label>
+<label>筛选<select v-model="numberFilter" id="number-filter"><option value="all">全部80球</option><option value="recommended">入选票组</option><option value="uncovered">开出但未入选</option><option value="winner">全部开奖号</option><option value="nonwinner">入选但未开出</option><option value="repeated">重复出现</option></select></label></div>
+<p>评分依据：{{strategyName(data.number_explanation.model)}} · 当前票组：{{strategyName(data.strategy)}}。</p><p>{{data.number_explanation.policy_text}}</p>
+<p v-if="data.number_explanation.reference_only" class="notice" id="fusion-reference-notice">下表融合分与排名来自当期冻结的自适应融合模型，供参照；本策略这一步按自身均匀/结构规则构票，不直接按融合分筛号；入选理由与参照排名分别解释。</p>
+<p v-if="!data.number_explanation.available" class="notice">本档案未保存完整融合排名，不能事后补造。仍列出80球的实际出现次数及可核对的选择依据。</p>
+<p v-if="data.number_explanation.missing_evidence_note" class="notice">{{data.number_explanation.missing_evidence_note}}</p>
+<p class="muted">{{data.number_explanation.derivation_note}}</p>
+<details v-if="data.number_explanation.expert_weights" id="fusion-weights"><summary>融合分计算：各专家评分 × 当时权重，再求和</summary><p>历史窗口：{{data.number_explanation.feature_window??'未记录'}}期；各评分先转成[0,1]标准化秩。</p><p v-for="(w,name) in data.number_explanation.expert_weights">{{expertName(name)}}：{{dec(w,8)}} · {{data.number_explanation.expert_rules[name]}}</p><p>排名沿用原冻结顺序。同分按当时期号与固定种子确定，不按开奖后结果重排；得分不是中奖概率。</p></details>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="ranked-80"><thead><tr><th>融合排名</th><th>号码</th><th>融合分</th><th>入选 / 出现次数</th><th>开奖结果</th><th>候选池 / 救援</th><th>入选或不入选的具体理由</th><th>专家加权贡献 / 逐注取舍</th></tr></thead><tbody>
+<tr v-for="n in numberRows" :key="n.number" :data-number="n.number" :data-rank="n.fusion_rank" :class="{winner:n.draw_hit}"><td>{{val(n.fusion_rank)}}</td><td>{{pad(n.number)}}</td><td>{{dec(n.fusion_score,8)}}<small v-if="n.score_tie_count>1"> · {{n.score_tie_count}}号同分</small></td><td>{{n.selected?'入选':'未入选'}} / {{n.ticket_exposure}}</td><td>{{n.draw_hit===null?'待开奖':n.draw_hit?'已开出':'未开出'}}</td><td>{{n.in_candidate_pool==null?'未记录':n.in_candidate_pool?'入池':'未入池'}}{{n.rescued?' / 救援':''}}</td><td>{{n.selection_reason}}</td><td>
+<details v-if="n.expert_scores"><summary>{{n.weighted_contributions?'查看7个专家的评分与贡献':'查看已保存的原始评分'}}</summary><div v-for="(score,name) in n.expert_scores">{{expertName(name)}}：{{dec(score,8)}}<template v-if="n.weighted_contributions"> × {{dec(data.number_explanation.expert_weights[name],8)}} = {{dec(n.weighted_contributions[name],8)}}</template></div><p>提名专家：{{n.nominating_experts?.map(expertName).join('、')||'未记录/未提名'}}；提名不代表独立预测证据。</p></details>
+<details v-if="n.construction_decisions?.length"><summary>查看逐注构票得分与入选门槛</summary><p v-for="r in n.construction_decisions">第{{r.ticket}}注：此前出现{{r.exposure_before}}次，构票分{{dec(r.objective_score,8)}}，池内第{{r.objective_rank}}位，选{{r.pick_n}}；该注门槛分{{dec(r.cutoff_score,8)}}；{{r.selected?'选入':'未选入'}}{{r.duplicate_fallback?'（重复整注后的去重组合）':''}} · {{r.rule_verified?'与原票校验一致':'规则未能校验，不推断得分门槛'}}</p></details>
+</td></tr></tbody></table></div>
+<p class="muted">当前{{numberRows.length}}球；完整CSV始终导出80球，包含融合分、各专家贡献及逐注构票依据。</p>
+<details v-if="data.draw_numbers && data.number_explanation.available" id="ranking-review"><summary>复盘：开奖号在排名中的位置与漏号原因</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>冻结排名区间</th><th>开奖号数</th><th>入选号码数</th></tr></thead><tbody><tr v-for="b in data.number_explanation.rank_buckets"><td>{{b.first_rank}}～{{b.last_rank}}</td><td>{{b.draw_hits}}</td><td>{{b.selected}}</td></tr></tbody></table></div><p v-for="n in data.number_explanation.missed_winners">漏号{{pad(n.number)}} · 融合第{{n.fusion_rank}}名：{{n.selection_reason}}</p><p class="muted">以上解释当时算法为何漏选，不解释随机号码为何开出。不能仅凭本期结果调整门槛并声称下期会更准。</p></details>
+</section>
+<section v-if="data.pool_review" class="card" id="pool-review">
+<h2>当前实际票组 · 候选球池覆盖</h2>
+<p>{{data.pool_review.pool_size}}个不同号码，{{stats.bets}}注，成本{{money(stats.cost)}}。{{data.draw_numbers?'开奖号包含情况如下。':'等待开奖，暂不计算覆盖结果。'}}</p>
+<template v-if="data.draw_numbers"><p>包含 {{data.pool_review.covered_winner_count}} / 20 个开奖号 · 漏 {{data.pool_review.missed_count}} 个 · {{data.pool_review.full_cover?'全部包含':'未全部包含'}}。候选池命中密度 {{pct(data.pool_review.pool_precision)}}。</p>
+<p class="nums winner-text">池内开奖号：{{nums(data.pool_review.covered_winners)}}</p><p class="nums">漏掉的开奖号：{{nums(data.pool_review.uncovered_winners)}}</p>
+<p v-if="data.pool_review.minimum_prefix_for_targets" class="notice">沿当时冻结排名，至少取前 {{data.pool_review.minimum_prefix_for_targets['20']}} 球才包含全部20号；包含15号需前 {{data.pool_review.minimum_prefix_for_targets['15']}} 球，包含18号需前 {{data.pool_review.minimum_prefix_for_targets['18']}} 球。这是开奖后诊断，原推荐池保持不变。</p></template>
+<p class="muted">同大小均匀号码池平均包含 {{data.pool_review.uniform_reference.expected_covered_winners}} / 20 个，全包含概率 {{prob(data.pool_review.uniform_reference.full_cover_probability)}}。这是随机参照，不是该模型的预测置信度。较小号码池会漏号，覆盖全部开奖号也不等于单注全中或盈利。</p>
+</section>
+<section v-if="data.dispersion" class="card" id="dispersion-review">
+<h2>覆盖到的号码，为何没有转成奖金</h2>
+<p>各注平均共享 {{dec(data.dispersion.mean_pair_overlap)}} 个号码。以下统计只读取当时实际票组，未按已知开奖号重新组票。</p>
+<template v-if="data.draw_numbers">
+<p>票组覆盖 {{stats.covered_winner_count}} 个不同开奖号，单注最多中 {{stats.max_ticket_hits}} 个，占已覆盖号码 {{pct(data.dispersion.best_ticket_share_of_covered)}}。含重复的命中位置共 {{data.dispersion.winning_number_positions}} 个，其中 {{data.dispersion.winning_positions_in_losing_bets}} 个位置在未中奖注中。</p>
+<p class="nums">未在任何中奖注里兑现的已覆盖开奖号：{{nums(data.dispersion.covered_winners_without_prize)}}</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>玩法</th><th>单注命中数</th><th>注数</th></tr></thead><tbody><template v-for="(hist,n) in data.dispersion.hit_histogram_by_play"><tr v-for="(count,hits) in hist"><td>选{{n}}</td><td>{{hits}}</td><td>{{count}}</td></tr></template></tbody></table></div>
+<p class="muted">“未兑现”指该开奖号没有出现在任一中奖注中，不代表它没开出。中0个也可能有奖；覆盖数、中奖注数和整组回本不能互相代替。</p>
+</template><p v-else>待开奖后自动展示命中分布和未兑现号码。</p>
+<details v-if="data.structure?.available" id="conditional-conversion"><summary>当前票组的精确结构概率及池内命中条件</summary>
+<p>均匀20/80开奖假设：至少一注中奖 {{pct(data.structure.any_prize)}}，整组基础固定奖回本 {{pct(data.structure.fixed_break_even)}}，平均固定奖净额 {{money(data.structure.expected_fixed_net)}}。按该期基础奖表计算，不含浮动奖、额外派奖和限赔调整。</p>
+<p class="notice">下表以“池内开出多少号”为条件；条件本身不保证发生。概率已加权计算全部可能号码子集，未将开奖号向某注集中，也未假设模型评分为中奖概率。</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>池内开奖号</th><th>该条件发生概率</th><th>条件下至少一注中奖</th><th>条件下整组固定奖回本</th><th>最低合计固定奖金</th></tr></thead><tbody><tr v-for="r in data.structure.conditional"><td>{{r.covered_winners}}</td><td>{{pct(r.pool_probability)}}</td><td>{{pct(r.any_prize)}}</td><td>{{pct(r.fixed_break_even)}}</td><td>{{money(r.minimum_fixed_prize)}}</td></tr></tbody></table></div>
+</details>
+</section>
+<section v-if="data.compact_preview" class="card" id="compact-preview"><h2>同覆盖减注 · {{data.draw_numbers?'开奖后结构试算':'未发布的结构预览'}}</h2>
+<p class="notice">{{data.compact_preview.note}} 本区不是该期实际推荐；上方原始票组保持不变。</p>
+<p>原 {{stats.bets}} 注 / ¥{{stats.cost}} → {{data.compact_preview.summary.bets}} 注 / ¥{{data.compact_preview.summary.cost}}，节省 ¥{{data.compact_preview.saved_cost}}（{{pct(data.compact_preview.saved_cost/stats.cost)}}）。保留全部 {{stats.coverage_count}} 个不同号码，额外重复位置 {{data.compact_preview.summary.repeated_number_positions}}。</p>
+<p v-if="data.draw_numbers">覆盖开奖号仍为 {{data.compact_preview.summary.covered_winner_count}} 个；单注最多命中 {{data.compact_preview.summary.max_ticket_hits}} 个；固定奖金 {{money(data.compact_preview.summary.fixed_prize)}}（原 {{money(stats.fixed_prize)}}）。覆盖不变不代表奖金不变。</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>试算注</th><th>号码</th><th>命中号码</th><th>命中数</th></tr></thead><tbody><tr v-for="t in data.compact_preview.tickets"><td>{{t.index}} · 选{{t.pick_n}}</td><td class="nums">{{nums(t.numbers)}}</td><td class="nums winner-text">{{nums(t.hit_numbers)}}</td><td>{{val(t.hits)}}</td></tr></tbody></table></div>
+</section>
+<section v-if="data.detail.funnel" class="card"><h2>模型到最终票组的号码漏斗</h2><p class="muted">核心池与救援池为并列分支。专家Top-K并集用于观察提名范围，不等于融合候选池。</p><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table><thead><tr><th>环节</th><th>号码数</th><th>覆盖开奖号数</th><th>覆盖的开奖号</th></tr></thead><tbody><tr v-for="f in data.detail.funnel"><td>{{({expert_top_k_union:'七个专家Top-K并集',fusion_top_k:'融合Top-K',core:'核心池',rescue:'救援池',candidate_pool:'最终候选池',final_union:'最终票组并集'})[f.stage]}}</td><td>{{f.size}}</td><td>{{val(f.draw_hits)}}</td><td class="nums">{{nums(f.hit_numbers)}}</td></tr></tbody></table></div><details><summary>查看各专家权重及原始Top-K</summary><p v-for="(numbers,name,i) in data.detail.expert_top_k">{{expertName(name)}} · 权重 {{data.detail.expert_weights[name].toFixed(4)}} · {{nums(numbers)}}</p><p>构票证据权重 {{data.detail.pipeline.evidence_weight}} · 证据保留率 {{(data.detail.pipeline.evidence_retention*100).toFixed(1)}}%</p></details></section>
+</details>
+</template>
+
+<section class="card" id="pool-intersection" aria-labelledby="pool-intersection-title" :aria-busy="busy||poolDailyBusy">
+<h2 id="pool-intersection-title">号码池交集 · 常驻号与高频号</h2>
+<p>本期自动冻结的全部策略池在这里多选。查看手动留档时，自动池也会保留，并另列当前手动池。切换期号或来源不会清空已保存和已勾选的池。</p>
+<p class="muted">每个策略的完整实际票组并集算一个池，同一池内重复号码只计一次。“常驻号”仅指存在于全部所选池的交集；高频按出现池数降序，同频按号码升序。</p>
+<p id="pool-catalog-summary" role="status" aria-live="polite"><strong v-if="poolDailyBusy">正在加载{{data.issue}}期完整自动池列表…</strong><template v-else><strong>{{data.issue||'当前'}}期可选 {{poolChoices.length}} 池</strong>：自动冻结 {{dailyPoolChoices.length}} 池，当前其他来源 {{otherPoolChoices.length}} 池。</template><strong>已勾选参与交集 {{selectedPools.length}} 池。</strong></p>
+<p v-if="poolDailyError" class="error" id="pool-daily-error" role="alert">{{poolDailyError}} <button @click="loadDailyPoolCatalog" :disabled="busy||poolDailyBusy">重试加载自动池</button></p>
+<p v-else-if="poolDailyMissing" class="notice" id="pool-daily-missing">{{data.issue}}期没有自动冻结日档案；下方保留实际已有的其他来源，可切换期号查看其他期的自动池。</p>
+<div v-if="poolAnalysis.draw_comparison" id="pool-draw-comparison">
+<p><strong>开奖对照：{{poolAnalysis.draw_comparison.issue}}期</strong><span v-if="poolAnalysis.draw_comparison.date"> · {{poolAnalysis.draw_comparison.date}}</span></p>
+<template v-if="poolAnalysis.draw_comparison.status==='settled'"><p class="nums winner-text">开奖号：{{nums(poolAnalysis.draw_comparison.numbers)}}</p><p class="muted">交集中的红色带 ✓ 号码及高频表中“✓ 已开出”的号码，表示命中上述开奖号。</p></template>
+<p v-else class="notice" id="pool-draw-pending">本期尚未同步开奖号，号码标为待开奖，命中数暂不计算。</p>
+<p v-if="poolAnalysis.draw_comparison.cross_issue" class="notice" id="pool-cross-issue-notice">所选池中有{{poolAnalysis.draw_comparison.other_issue_pool_count}}个来自其他期；当前所有命中标记只对照{{poolAnalysis.draw_comparison.issue}}期，不拼接不同期开奖，也不代表各池原期号的推荐成绩。可通过上方期号切换开奖对照。</p>
+</div>
+<div class="row"><label>搜索可选号码池<input id="pool-search" v-model="poolSearch" type="search" placeholder="输入策略名或号码数"></label><button id="pool-search-clear" v-if="poolSearch" @click="poolSearch=''">清除筛选，显示全部{{poolChoices.length}}池</button><button id="pool-select-all" @click="addPools(filteredPoolChoices)" :disabled="busy || poolDailyBusy || !filteredPoolChoices.length">选中筛选结果（{{filteredPoolChoices.length}}池）</button><button id="pool-clear-current" @click="clearCurrentPools" :disabled="busy || poolDailyBusy || !poolChoices.length">取消列表勾选</button><button id="pool-clear-all" @click="clearPools" :disabled="!selectedPools.length">取消全部勾选</button></div>
+<p v-if="!poolChoices.length&&!poolDailyBusy" class="muted">本期暂无可选号码池，可切换期号、记录来源或手动添加。</p>
+<p v-if="poolSearch" class="notice" id="pool-filter-status">筛选后显示{{filteredPoolChoices.length}} / {{poolChoices.length}}池。清除筛选可恢复完整列表。</p>
+<h3>本期自动冻结池（<span id="pool-daily-count">{{poolDailyBusy?'加载中':dailyPoolChoices.length}}</span>池）</h3>
+<p v-if="poolDailyBusy" class="muted">正在读取{{data.issue}}期完整自动档案，请稍候…</p>
+<div v-if="dailyPoolChoices.length" id="pool-daily-choices" class="pool-choices" role="group" aria-label="选择本期自动冻结号码池">
+<label v-for="p in filteredDailyPoolChoices" :key="p.id" class="pool-choice" :class="{selected:selectedPoolIds.has(p.id)}"><input type="checkbox" :checked="selectedPoolIds.has(p.id)" @change="togglePool(p)" :disabled="busy||poolDailyBusy" :aria-label="'选择号码池 '+p.label" :data-pool-strategy="p.source.strategy"><span>{{strategyName(p.source.strategy)}}<br><small class="muted">{{p.numbers.length}}个不同号码 · {{nums(p.numbers)}}</small></span></label>
+</div>
+<template v-if="otherPoolChoices.length"><h3>当前查看的{{sourceName(data.provenance?.kind)}}（{{otherPoolChoices.length}}池）</h3><div id="pool-other-choices" class="pool-choices" role="group" aria-label="选择当前其他来源号码池"><label v-for="p in filteredOtherPoolChoices" :key="p.id" class="pool-choice" :class="{selected:selectedPoolIds.has(p.id)}"><input type="checkbox" :checked="selectedPoolIds.has(p.id)" @change="togglePool(p)" :disabled="busy||poolDailyBusy" :aria-label="'选择号码池 '+p.label" :data-pool-strategy="p.source.strategy"><span>{{strategyName(p.source.strategy)}}<br><small class="muted">{{p.numbers.length}}个不同号码 · {{nums(p.numbers)}}</small></span></label></div></template>
+<details id="pool-saved" open><summary>已保存号码池（{{savedPools.length}}池） · 可随时重新选择</summary>
+<p class="muted">手动添加和选入过的策略号码池会保存在当前浏览器。取消全部勾选、取消本档案和取消单个选择都只取消勾选，不删除已保存的池。</p>
+<label>筛选已保存号码池<input id="pool-saved-search" v-model="poolSavedSearch" type="search" placeholder="输入池名、期号或策略名"></label>
+<div class="pool-choices" role="group" aria-label="选择已保存号码池"><label v-for="p in filteredSavedPools" :key="p.id" class="pool-choice" :class="{selected:selectedPoolIds.has(p.id)}"><input type="checkbox" :checked="selectedPoolIds.has(p.id)" @change="togglePool(p)" :aria-label="'选择已保存号码池 '+p.label" :data-saved-pool="p.id"><span>{{p.label}}<br><small class="muted">{{p.source.kind==='custom'?'手动输入':sourceName(p.source.kind)}} · {{p.numbers.length}}个不同号码 · {{nums(p.numbers)}}</small></span></label></div>
+<p v-if="!savedPools.length" class="muted" id="pool-saved-empty">还没有已保存的号码池。勾选策略池或手动添加后会自动保存。</p><p v-else-if="!filteredSavedPools.length" class="muted">没有匹配的已保存号码池，请调整筛选条件。</p>
+</details>
+<details id="pool-custom"><summary>手动添加号码池</summary><div class="pool-custom"><label>池名称<input id="pool-custom-name" v-model="poolCustomName" maxlength="80" placeholder="例如：我的备用池"></label><label>号码（1～80，空格、逗号或换行分隔）<textarea id="pool-custom-numbers" v-model="poolCustomText" rows="3" maxlength="20000" placeholder="01 02 03 05 08 13"></textarea></label><button id="pool-custom-add" @click="addCustomPool">添加手动号码池</button></div></details>
+<p v-if="poolError" class="error" role="alert" id="pool-error">{{poolError}}</p><p v-if="poolStorageNotice" class="notice">{{poolStorageNotice}}</p>
+<div class="metrics" aria-live="polite"><div class="metric">已勾选参与交集<strong id="pool-selected-count">{{poolAnalysis.pool_count}}</strong>{{poolAnalysis.distinct_number_sets}}种不同内容</div><div class="metric">并集号码<strong id="pool-union-count">{{poolAnalysis.union_numbers.length}}</strong>至少一个池包含</div><div class="metric">全部池共有<strong id="pool-common-count">{{poolAnalysis.common_numbers.length}}</strong>严格交集</div><div class="metric">达到高频门槛<strong id="pool-high-frequency-count">{{poolAnalysis.high_frequency_numbers.length}}</strong>至少{{poolThreshold}}个池包含</div></div>
+<p v-if="!selectedPools.length" class="notice" id="pool-empty">请选择至少一个号码池，交集和频次会自动计算。</p>
+<template v-else>
+<details id="pool-selected-sources"><summary>已选{{selectedPools.length}}池 · 查看号码、来源或取消选择</summary><div class="pool-selected"><article v-for="p in selectedPools" :key="p.id" :data-selected-pool="p.id"><div class="row"><strong>{{p.label}}</strong><button @click="removePool(p.id)" :aria-label="'取消选择号码池 '+p.label">取消选择</button></div><p class="nums">{{nums(p.numbers)}}（{{p.numbers.length}}号）</p><p class="muted">来源：{{p.source.kind==='custom'?'手动输入':p.source.issue+' / '+p.source.archive+' / '+p.source.strategy}}</p><p v-if="p.source.sha256" class="hash">原始冻结档案 SHA-256：{{p.source.sha256}}</p><p v-else class="muted">{{p.source.kind==='custom'?'手动输入，没有原始推荐留档证明。':'旧保存方案，未提供原始冻结档案摘要。'}}</p></article></div></details>
+<h3>全部所选池的常驻号（严格交集）</h3><button id="copy-pool-common" @click="copyReviewNumbers(poolAnalysis.common_numbers,'交集号码')" :disabled="!poolAnalysis.common_numbers.length">复制交集号码</button>
+<p v-if="selectedPools.length===1" class="notice">当前仅勾选1个池，交集就是该池自身；可在上方自动池列表继续勾选其他池。</p>
+<div v-if="poolAnalysis.common_numbers.length" class="number-balls" id="pool-common-numbers"><span v-for="n in poolAnalysis.common_numbers" :key="n" class="number-ball" :class="{hit:poolDrawHit(n)}" :data-number="n" :data-draw-hit="poolDrawHit(n)===null?'pending':poolDrawHit(n)" :aria-label="poolDrawLabel(n)" :title="poolDrawLabel(n)">{{pad(n)}}<small v-if="poolDrawHit(n)" aria-hidden="true">✓</small><small>{{selectedPools.length}}/{{selectedPools.length}}</small></span></div><p v-else id="pool-no-common" class="notice">没有任何号码同时存在于全部{{selectedPools.length}}个所选池。</p>
+<p v-if="poolAnalysis.common_review.hit_count!==null" id="pool-common-hits">交集共{{poolAnalysis.common_review.number_count}}号，命中{{poolAnalysis.common_review.hit_count}}个开奖号：<span class="nums winner-text">{{nums(poolAnalysis.common_review.hit_numbers)}}</span>。</p><p v-else class="muted" id="pool-common-pending">交集命中数待开奖后计算。</p>
+<div class="row"><label>高频门槛<select id="pool-min-count" v-model.number="poolThreshold"><option v-for="n in selectedPools.length" :value="n">至少{{n}} / {{selectedPools.length}}池（{{pct(n/selectedPools.length)}}）</option></select></label><button id="pool-export-json" @click="downloadPoolIntersection('json')">导出交集与完整频次JSON</button><button id="pool-export-csv" @click="downloadPoolIntersection('csv')">导出完整频次CSV</button></div>
+<p class="muted">下表按出现池数从高到低；导出始终包含并集全部号码、完整频次与来源，不受高频门槛筛选影响。</p>
+<p v-if="poolAnalysis.high_frequency_review.hit_count!==null" id="pool-high-frequency-hits">当前高频门槛共{{poolAnalysis.high_frequency_review.number_count}}号，命中{{poolAnalysis.high_frequency_review.hit_count}}个开奖号：<span class="nums winner-text">{{nums(poolAnalysis.high_frequency_review.hit_numbers)}}</span>。</p><p v-else class="muted" id="pool-high-frequency-pending">高频号命中数待开奖后计算。</p>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table class="pool-frequency" id="pool-frequency"><thead><tr><th>号码</th><th>出现池数</th><th>频率</th><th>全部共有</th><th>本期开奖对照</th><th>包含它 / 未包含它的池</th></tr></thead><tbody><tr v-for="n in poolAnalysis.high_frequency_numbers" :key="n.number" class="pool-frequency-row" :class="{winner:n.draw_hit}" :data-number="n.number" :data-frequency="n.pool_count" :data-draw-hit="n.draw_hit===null?'pending':n.draw_hit"><td>{{pad(n.number)}}</td><td>{{n.pool_count}} / {{selectedPools.length}}</td><td>{{pct(n.pool_fraction)}}</td><td>{{n.in_all?'常驻号':'部分池共有'}}</td><td :class="{'winner-text':n.draw_hit}">{{n.draw_hit===null?'待开奖':n.draw_hit?'✓ 已开出':'未开出'}}</td><td><details><summary>{{n.present_pool_ids.length}}池包含 · {{n.missing_pool_ids.length}}池未包含</summary><p>包含：{{poolMembership(n.present_pool_ids)}}</p><p>未包含：{{poolMembership(n.missing_pool_ids)}}</p></details></td></tr></tbody></table></div>
+<p v-if="!poolAnalysis.high_frequency_numbers.length" id="pool-no-high-frequency" class="muted">没有号码达到当前频次门槛。</p>
+<p v-if="poolAnalysis.identical_pool_groups.length" class="notice" id="pool-identical-notice">检测到{{poolAnalysis.identical_pool_groups.length}}组内容完全相同的池，仍按所选的不同池分别计频。相同号码集合及同源策略不代表多份独立预测证据。</p>
+</template>
+<p class="muted">频次是所选池的共识，不是中奖概率；“常驻”不表示未来每期出现。号码池和选择保存在当前浏览器，刷新、关闭后重新打开仍可恢复；清除浏览器网站数据会删除本地保存，不会跨设备同步。分析在浏览器完成，结果不写入原始冻结推荐。JSON保留各池完整号码、期号、来源和已有档案摘要。</p>
+</section>
+</main>
+<script>
+Vue.createApp({mixins:[ReviewCommonMixin,ReviewControlsMixin,PoolIntersection.vueMixin()],data(){return {index:{issues:[]},crossCurrentMethod:"fusion",data:{},issue:'',archive:'',busy:false,error:'',numberFilter:'all',numberSort:'fusion',ticketPage:0,seq:0}},computed:{crossCurrentRows(){return (this.data.cross_pool?.strategies||[]).filter(s=>this.crossCurrentMethod==='threshold'?s.name.includes(':threshold:'):s.method===this.crossCurrentMethod&&s.limit!==null)},currentBudgetTier(){return this.data.budget_curve?.rows.find(r=>r.name===this.data.strategy)},stats(){return this.data.detail?.summary||{}},numberRows(){return (this.data.detail?.numbers||[]).filter(n=>this.numberFilter==='all'||this.numberFilter==='recommended'&&n.ticket_exposure>0||this.numberFilter==='winner'&&n.draw_hit===true||this.numberFilter==='uncovered'&&n.draw_hit===true&&!n.ticket_exposure||this.numberFilter==='nonwinner'&&n.draw_hit===false&&n.ticket_exposure>0||this.numberFilter==='repeated'&&n.ticket_exposure>1).slice().sort((a,b)=>this.numberSort==='number'?a.number-b.number:(a.fusion_rank??81)-(b.fusion_rank??81)||a.number-b.number)},ticketRows(){return this.data.detail?.tickets.slice(this.ticketPage*50,this.ticketPage*50+50)||[]},rawFile(){const id=this.data.archive_id;return id==='daily'?`/api/recommendations/files/daily/${this.issue}.json`:id?.startsWith('interactive:')?`/api/recommendations/files/interactive/${this.issue}/${id.slice(12)}.json`:null},reviewFile(){return this.data.provenance?.review_persisted?`/api/recommendations/files/reviews/${this.issue}/${this.data.archive_id==='daily'?this.issue:this.data.archive_id.slice(12)}.json`:null},provenanceText(){const p=this.data.provenance||{};if(p.kind==='saved')return ({saved_after_draw_date:'这份旧方案的保存日期晚于开奖日期，只能复盘票组，不能作为开奖前预测成绩。',saved_after_operational_cutoff:'这份旧方案在操作截止后保存，不能认定为开奖前推荐。',unknown_local_time:'旧方案保存时间无法校验，未保存当时的模型证据。'})[p.timing]||'旧方案只有本地保存时间，没有独立时间戳；当时的模型评分和筛选证据未保存。';if(p.known_outcome_at_generation)return '生成时缓存已包含目标期或更晚开奖，这是历史试算记录，不能作为开奖前推荐成绩。';if(p.timestamp_before_operational_cutoff)return '原始文件已通过独立时间戳验证，签署早于操作截止；期号及开奖日期仍为推算值。本档案不属于预注册统计确认窗口。';return p.independent_timestamp_verified?'独立时间戳已验证，但缺少经核验的开奖截止日程；不能据此宣称正式开奖前确认。':'原始文件已留档并校验摘要，独立时间戳尚未取得；只有本地时间，不能宣称独立证明的开奖前推荐。'}},methods:{refresh(){return this.refreshReviews()},loadIssue(keep=false,strategy=null){return this.loadReviewIssue(keep,strategy)},selectStrategy(name){return this.loadIssue(true,name)},isDrawNumber(n){return this.data.draw_numbers?.includes(n)===true},numberLabel(n){return this.pad(n)+' · '+(this.data.draw_numbers?(this.isDrawNumber(n)?'本期已开出':'本期未开出'):'待开奖')},async viewTickets(name){await this.selectStrategy(name);if(this.error||this.data.strategy!==name)return;await Vue.nextTick();document.getElementById('ticket-review')?.focus()},downloadJSON(){this.saveJSON(this.data,`${this.issue}-${this.data.strategy.replaceAll(':','_')}-review.json`)},downloadCSV(){const cols=['号码','是否开出','出现次数','融合排名','融合分','融合仅作参照','提名专家','入选或淘汰理由','专家评分','专家加权贡献','逐注构票依据'];const rows=this.data.detail.numbers.map(n=>[n.number,n.draw_hit===null?'待开奖':n.draw_hit?'是':'否',n.ticket_exposure,n.fusion_rank??'',n.fusion_score??'',this.data.number_explanation?.reference_only?'是':'否',n.nominating_experts?.map(this.expertName).join('、')||'',n.reason_text,JSON.stringify(n.expert_scores||{}),JSON.stringify(n.weighted_contributions||{}),JSON.stringify(n.construction_decisions||[])]);const esc=v=>'"'+String(v).replaceAll('"','""')+'"';this.save(new Blob(['\ufeff'+[cols,...rows].map(r=>r.map(esc).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),`${this.issue}-numbers.csv`)}},mounted(){this.archive=new URLSearchParams(location.search).get('archive')||'';this.refresh()}}).mount('#app');
+</script></body></html>

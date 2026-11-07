@@ -2,12 +2,12 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>快乐8 科学量化与投注决策系统</title>
   <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/vendor/tailwind-3.4.17.js"></script>
   <!-- Vue 3 -->
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="/static/vendor/vue-3.5.24.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -100,10 +100,12 @@
 
         <!-- 移动端/桌面端标签栏 -->
         <nav class="flex space-x-2 sm:space-x-4 overflow-x-auto pb-2 pt-1 border-t border-white/10 text-sm scrollbar-none">
-          <button 
+          <component :is="tab.href ? 'a' : 'button'"
             v-for="tab in tabs" 
             :key="tab.id"
-            @click="currentTab = tab.id"
+            :href="tab.href"
+            @click="!tab.href && selectTab(tab.id)"
+            :aria-current="currentTab === tab.id ? 'page' : undefined"
             :class="[
               currentTab === tab.id 
                 ? 'bg-white text-red-700 font-bold shadow-sm' 
@@ -115,7 +117,7 @@
             <span v-if="tab.badge" class="ml-1 px-1.5 py-0.2 text-[10px] rounded-full bg-red-900 text-white font-medium">
               {{ tab.badge }}
             </span>
-          </button>
+          </component>
         </nav>
       </div>
     </header>
@@ -135,38 +137,24 @@
         <button @click="toast.show = false" class="text-slate-400 hover:text-slate-600 font-bold">&times;</button>
       </div>
 
-      <!-- TAB 1: 智能推荐与方案生成 -->
+      <div v-if="overview.data_quality && (overview.data_quality.stale || !overview.data_quality.complete_within_cached_range)" role="alert" class="bg-amber-100 text-amber-900 p-4 rounded-lg">
+      开奖缓存需更新：最新日期 {{ overview.data_quality.latest_date || '暂无' }}，缺期 {{ overview.data_quality.missing_issues.length }}。请同步后再生成研究结果。
+    </div>
+    <!-- TAB 1: 智能推荐与方案生成 -->
       <section v-if="currentTab === 'generator'" class="space-y-6">
+        <div class="bg-amber-50 border border-amber-200 p-4 rounded-xl text-sm" id="objective-notice">
+          当前融合、冷热号等策略尚未证明优于随机选号，保留为实验对照。请选择目标：见小奖、整组回本与覆盖更多不同开奖号分别衡量；中奖不等于回本。<a href="/research#coverage-targets" class="underline font-bold">覆盖目标与球数成本</a> · <a href="/trials#live-review" class="underline font-bold">实际冻结持续复盘</a> · <a href="/research#cross-pool-report" class="underline font-bold">交叉去重与有效档位验证</a> · <a href="/research#ranking-quality-report" class="underline font-bold">排名质量与优化验证</a> · <a href="/reviews#pool-intersection" class="underline font-bold">号码池交集与高频号</a> · <a href="/research#concentration-compare" class="underline font-bold">查看同预算集中与分散的取舍</a>，不能保证中奖。
+        </div>
         <!-- 核心推荐快捷预设 -->
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
           <h2 class="text-base font-bold text-slate-800 mb-3 flex items-center">
-            <span class="mr-2">⚡</span> 科学量化方案快捷入口 (免配置)
+            <span class="mr-2">⚡</span> 按目标生成方案
           </h2>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <button 
-              @click="applyPreset('disjoint_6')"
-              class="flex flex-col text-left p-3.5 rounded-xl border border-red-200 bg-gradient-to-br from-red-50 to-orange-50 hover:border-red-400 hover:shadow-md transition">
-              <div class="flex items-center justify-between">
-                <span class="font-bold text-red-800">6注不重叠选十</span>
-                <span class="text-xs bg-red-600 text-white font-semibold px-2 py-0.5 rounded-full">12元 · 覆盖优化</span>
-              </div>
-              <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                60个号互不重复。每期20个开奖号里期望吃进15个，是覆盖率达到75%的最少注数
-              </p>
+            <button @click="applyPreset('small_prize_3')" id="small-prize-preset" class="flex flex-col text-left p-3.5 rounded-xl border border-sky-200 bg-sky-50">
+              <span class="font-bold text-sky-900">3注不重叠选四 · 少注见小奖</span>
+              <span class="text-xs text-slate-600 mt-1.5">预算6元，覆盖12个不同号码。侧重至少一注中奖，覆盖范围较选十小；不代表回本或盈利，生成后查看实际票组概率。</span>
             </button>
-
-            <button 
-              @click="applyPreset('disjoint_11')"
-              class="flex flex-col text-left p-3.5 rounded-xl border border-red-200 bg-gradient-to-br from-red-50 to-orange-50 hover:border-red-400 hover:shadow-md transition">
-              <div class="flex items-center justify-between">
-                <span class="font-bold text-red-800">11注分散选十单式</span>
-                <span class="text-xs bg-red-600 text-white font-semibold px-2 py-0.5 rounded-full">22元 · 最优解</span>
-              </div>
-              <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                全盘80个号码100%全覆盖！头奖概率 1/81万(+15%)，实测见奖率高达 69.66%
-              </p>
-            </button>
-
             <button 
               @click="applyPreset('single_5')"
               class="flex flex-col text-left p-3.5 rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50 to-yellow-50 hover:border-amber-400 hover:shadow-md transition">
@@ -175,7 +163,7 @@
                 <span class="text-xs bg-amber-600 text-white font-semibold px-2 py-0.5 rounded-full">10元 · 冲头奖</span>
               </div>
               <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                覆盖50个号码(62.5%)，头奖概率放大5倍至 1/178万，见奖胜率 42.25%
+                5注选十覆盖50个号码，预算10元；生成后查看票组概率与模拟误差
               </p>
             </button>
 
@@ -184,10 +172,10 @@
               class="flex flex-col text-left p-3.5 rounded-xl border border-sky-200 bg-gradient-to-br from-sky-50 to-blue-50 hover:border-sky-400 hover:shadow-md transition">
               <div class="flex items-center justify-between">
                 <span class="font-bold text-sky-900">选九复式 10 码</span>
-                <span class="text-xs bg-sky-600 text-white font-semibold px-2 py-0.5 rounded-full">20元 · 冲30万</span>
+                <span class="text-xs bg-sky-600 text-white font-semibold px-2 py-0.5 rounded-full">20元 · 选九浮动头奖</span>
               </div>
               <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                10注，头奖从百万级暴跌到 1/16万，见奖胜率 44.53%，单注封顶30万元
+                选九10码复式共10注，预算20元；头奖概率按组合数学计算
               </p>
             </button>
 
@@ -196,10 +184,10 @@
               class="flex flex-col text-left p-3.5 rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-teal-50 hover:border-emerald-400 hover:shadow-md transition">
               <div class="flex items-center justify-between">
                 <span class="font-bold text-emerald-900">选九复式 11 码</span>
-                <span class="text-xs bg-emerald-600 text-white font-semibold px-2 py-0.5 rounded-full">110元 · 极高胜率</span>
+                <span class="text-xs bg-emerald-600 text-white font-semibold px-2 py-0.5 rounded-full">110元 · 55注复式</span>
               </div>
               <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                55注，头奖概率惊人达到 1/3.4万！实测 71.68% 期数有奖金进账
+                选九11码复式共55注，预算110元；奖金期望与成本需分别比较
               </p>
             </button>
 
@@ -211,21 +199,10 @@
                 <span class="text-xs bg-purple-600 text-white font-semibold px-2 py-0.5 rounded-full">22元 · 一张打出</span>
               </div>
               <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                11注，单张复式票，11个号若全包爆发11注头奖，适合图省事彩民
+                11注，预算22元；所选11号全开时产生11注选十全中，号码集中，不能保证中奖
               </p>
             </button>
 
-            <button 
-              @click="applyPreset('barbell_hedge')"
-              class="flex flex-col text-left p-3.5 rounded-xl border border-indigo-200 bg-gradient-to-br from-indigo-50 to-violet-50 hover:border-indigo-400 hover:shadow-md transition">
-              <div class="flex items-center justify-between">
-                <span class="font-bold text-indigo-900">杠铃对冲 (十+四)</span>
-                <span class="text-xs bg-indigo-600 text-white font-semibold px-2 py-0.5 rounded-full">16元 · 攻守兼备</span>
-              </div>
-              <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                5注选十冲千万大奖 + 3注选四高频回血，实测见奖率超 60%
-              </p>
-            </button>
           </div>
         </div>
 
@@ -254,7 +231,6 @@
                 <option value="single_multi">单式多注 (不重叠分散)</option>
                 <option value="compound">复式投注 (同张多码)</option>
                 <option value="dantuo">胆拖投注</option>
-                <option value="optimized" v-if="genForm.pick_n === 10">结构优化模型 (推荐)</option>
               </select>
             </div>
 
@@ -262,7 +238,7 @@
             <div>
               <label class="block font-medium text-slate-700 mb-1">选号机制</label>
               <select v-model="genForm.number_mode" class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-red-500">
-                <option value="fixed">长期守号固定 (推荐，省心)</option>
+                <option value="fixed">长期守号固定</option>
                 <option value="per_issue">按期号换号 (每日新号码)</option>
               </select>
             </div>
@@ -297,17 +273,6 @@
               </div>
             </div>
 
-            <div v-if="genForm.mode === 'optimized'">
-              <label class="block font-medium text-slate-700 mb-1">数学优化策略类型</label>
-              <select v-model="genForm.plan_type" class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5">
-                <option value="disjoint_6">6注不重叠选十 (12元，期望覆盖15/20个开奖号)</option>
-                <option value="disjoint_5">5注不重叠选十 (10元，期望覆盖12.5/20个开奖号)</option>
-                <option value="disjoint_11">11注低重叠单式 (22元，见奖率70%)</option>
-                <option value="full_coverage_8">8注全盘无死角单式 (16元，80码全包)</option>
-                <option value="barbell_hedge">杠铃对冲 (5注选十+3注选四)</option>
-              </select>
-            </div>
-
             <div class="sm:col-start-3 flex items-end">
               <button 
                 @click="generatePlan" 
@@ -321,6 +286,7 @@
 
         <!-- 方案展示卡片 -->
         <div v-if="currentPlan" class="bg-white rounded-2xl shadow-md border-2 border-red-500/30 overflow-hidden">
+          <p v-if="currentPlan.recommendation_archive" class="px-5 py-3 text-sm bg-slate-50">本次实际票组已自动留档，<a :href="currentPlan.recommendation_archive.url" class="text-red-700 underline">查看覆盖、重复次数与开奖后复盘</a>。生成历史期方案会标注为历史试算。</p>
           <div class="bg-gradient-to-r from-red-600 to-rose-600 text-white p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div class="flex items-center space-x-2">
@@ -369,6 +335,12 @@
             </div>
           </div>
 
+          <p v-if="currentPlan.probabilities" class="p-3 text-xs text-slate-500">
+            至少一注获奖（包括零命中返奖）：{{ (currentPlan.probabilities.any_prize.value*100).toFixed(2) }}%。
+            <template v-if="currentPlan.probabilities.any_prize.mc_ci95">均匀开奖模拟95%区间 {{ currentPlan.probabilities.any_prize.mc_ci95.map(x=>(x*100).toFixed(2)).join('～') }}%，{{ currentPlan.probabilities.any_prize.samples }} 次。</template>
+            <template v-else>按实际重复注数和交叠结构精确计算。</template>
+            基础固定奖金期望 {{ currentPlan.probabilities.expected_fixed_prize.toFixed(2) }} 元（不含该期规则下的浮动奖、额外派奖和限赔调整）。
+          </p>
           <!-- 方案号码列表 -->
           <div class="p-5 space-y-3 max-h-[600px] overflow-y-auto">
             <!-- 复式单个大号池 -->
@@ -407,7 +379,7 @@
                 v-for="(t, idx) in currentPlan.tickets" 
                 :key="idx" 
                 class="flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-xl border border-slate-200 hover:border-red-200 bg-white hover:bg-red-50/20 transition gap-2">
-                <span class="text-xs font-bold text-slate-400 font-mono sm:w-16">第 {{ padZero(idx + 1) }} 注</span>
+                <span class="text-xs font-bold text-slate-400 font-mono sm:w-24">第 {{ padZero(idx + 1) }} 注·选{{ t.length }}</span>
                 <div class="flex flex-wrap gap-1.5 flex-1">
                   <span v-for="n in t" :key="n" class="lotto-ball">
                     {{ padZero(n) }}
@@ -432,20 +404,20 @@
           </div>
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm text-center">
             <span class="text-xs text-slate-500">累计投入成本</span>
-            <p class="text-lg font-extrabold text-slate-800 mt-1">{{ overview.summary.total_cost.toFixed(0) }} 元</p>
+            <p class="text-lg font-extrabold text-slate-800 mt-1">{{ overview.summary.total_cost.toFixed(0) }} 元（待开 {{ (overview.summary.pending_cost || 0).toFixed(0) }}）</p>
           </div>
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm text-center">
-            <span class="text-xs text-slate-500">已中奖期数 / 胜率</span>
+            <span class="text-xs text-slate-500">已中奖方案 / 期数</span>
             <p class="text-lg font-extrabold text-emerald-600 mt-1">
-              {{ overview.summary.any_prize_periods }} 期
+              {{ overview.summary.winning_plans || 0 }} 个方案 / {{ overview.summary.any_prize_periods }} 期
               <span class="text-xs text-slate-400 font-normal">
-                ({{ overview.summary.settled_plans ? (overview.summary.any_prize_periods / overview.summary.settled_plans * 100).toFixed(1) : 0 }}%)
+                ({{ overview.summary.settled_plans ? (overview.summary.winning_plans / overview.summary.settled_plans * 100).toFixed(1) : 0 }}%)
               </span>
             </p>
           </div>
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm text-center">
             <span class="text-xs text-slate-500">累计回水固定奖</span>
-            <p class="text-lg font-extrabold text-amber-600 mt-1">{{ overview.summary.total_fixed_prize.toFixed(0) }} 元</p>
+            <p class="text-lg font-extrabold text-amber-600 mt-1">{{ overview.summary.total_fixed_prize.toFixed(0) }} 元</p><p class="text-xs">基础固定奖净额 {{ overview.summary.net_profit.toFixed(0) }} 元（不含浮动奖和额外派奖）</p><p class="text-xs">含已核实浮动奖的基础净额：{{overview.summary.net_base==null?'待核实':overview.summary.net_base.toFixed(0)+'元'}}（不含额外派奖）</p>
           </div>
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm text-center col-span-2 lg:col-span-1">
             <span class="text-xs text-slate-500">最高命中纪录</span>
@@ -614,13 +586,14 @@
 
       <!-- TAB 4: 科学回测与优化对比 -->
       <section v-if="currentTab === 'backtest'" class="space-y-6">
+        <p v-if="optimizationLoading" class="text-sm text-slate-600">正在读取历史结构对比…</p>
         <!-- 优化对比核心数据 -->
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
           <h2 class="text-base font-bold text-slate-800 mb-2 flex items-center">
-            <span class="mr-2">🔬</span> 1974 期历史真实 Walk-Forward 回测对比 (22元/期)
+            <span class="mr-2">🔬</span> 基于当前缓存的历史描述性回放
           </h2>
           <p class="text-xs text-slate-500 mb-4">
-            同等 22 元预算下，结构优化分散单式让头奖概率增加 14.9%，见奖率从 26% 翻倍至近 70%！
+            以下统计随缓存更新，未控制历史探索偏差。严格滚动 OOS、统一预算与随机基线请查看研究结论页。
           </p>
 
           <div class="overflow-x-auto">
@@ -630,39 +603,19 @@
                   <th class="p-3">方案形态</th>
                   <th class="p-3">每期成本</th>
                   <th class="p-3">头奖概率</th>
-                  <th class="p-3">1974期有奖期数</th>
-                  <th class="p-3">见奖胜率</th>
+                  <th class="p-3">样本区间 / 有奖期数</th>
+                  <th class="p-3">有奖率</th>
                   <th class="p-3">单注最高命中</th>
                   <th class="p-3">累计固定奖金</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
-                <tr class="bg-red-50/40 font-semibold">
-                  <td class="p-3 text-red-900">⭐ 11注分散选十单式 (数学优化)</td>
-                  <td class="p-3">22 元</td>
-                  <td class="p-3 text-red-600">1 / 810,156 (+15%)</td>
-                  <td class="p-3">1375 期</td>
-                  <td class="p-3 text-emerald-600 font-bold">69.66%</td>
-                  <td class="p-3">9 个球</td>
-                  <td class="p-3 text-amber-700">19,815 元</td>
-                </tr>
-                <tr>
-                  <td class="p-3 text-slate-800">8注全盘无死角覆盖 (80码全包)</td>
-                  <td class="p-3">16 元</td>
-                  <td class="p-3">1 / 1,113,964</td>
-                  <td class="p-3">1144 期</td>
-                  <td class="p-3">57.95%</td>
-                  <td class="p-3">9 个球</td>
-                  <td class="p-3">17,316 元</td>
-                </tr>
-                <tr class="text-slate-400">
-                  <td class="p-3">选十复式 11 码 (现状集中)</td>
-                  <td class="p-3">22 元</td>
-                  <td class="p-3">1 / 931,074</td>
-                  <td class="p-3">523 期</td>
-                  <td class="p-3">26.49%</td>
-                  <td class="p-3">8 个球</td>
-                  <td class="p-3">18,018 元</td>
+                <tr v-for="(item,name) in optimizationResults" :key="name">
+                  <td class="p-3">{{ name }}</td><td class="p-3">{{ item.cost_per }} 元</td>
+                  <td class="p-3">按实际票组计算</td>
+                  <td class="p-3">{{ item.first_issue }}～{{ item.last_issue }} / {{ item.any_prize_count }} / {{ item.periods }}</td>
+                  <td class="p-3">{{ (item.any_prize_rate*100).toFixed(2) }}%</td>
+                  <td class="p-3">{{ item.max_hits }}</td><td class="p-3">{{ item.fixed_prize_sum }} 元</td>
                 </tr>
               </tbody>
             </table>
@@ -715,7 +668,7 @@
                 <p class="font-bold text-slate-800 text-sm mt-0.5">{{ btResult.total_cost }} 元</p>
               </div>
               <div class="p-2 bg-white rounded border border-slate-200">
-                <span class="text-slate-400">见奖胜率</span>
+                <span class="text-slate-400">有奖率</span>
                 <p class="font-bold text-emerald-600 text-sm mt-0.5">{{ (btResult.any_prize_rate * 100).toFixed(2) }}%</p>
               </div>
               <div class="p-2 bg-white rounded border border-slate-200">
@@ -750,7 +703,6 @@
 
           <div class="text-xs text-slate-400 border-t border-slate-100 pt-3 flex items-center justify-between">
             <span>当前系统主种子: <strong class="text-slate-700 font-mono">{{ overview.master_seed }}</strong></span>
-            <a href="/docs" target="_blank" class="text-red-600 hover:underline font-bold">查看后端 OpenAPI 文档 &rarr;</a>
           </div>
         </div>
 
@@ -770,6 +722,7 @@
     </footer>
   </div>
 
+  <script src="/static/auth.js"></script>
   <script>
     const { createApp, ref, reactive, computed, onMounted } = Vue;
 
@@ -779,8 +732,12 @@
         const tabs = [
           { id: 'generator', name: '方案生成', icon: '🎯' },
           { id: 'records', name: '我的方案与对奖', icon: '📊' },
+          { id: 'pools', name: '号码池与排序', icon: '🔢', href: '/pools' },
+          { id: 'reviews', name: '单期复盘', icon: '📋', href: '/reviews' },
+          { id: 'trials', name: '持续跟踪', icon: '📈', href: '/trials' },
           { id: 'draws', name: '官方开奖历史', icon: '🎱' },
           { id: 'backtest', name: '科学回测与优化', icon: '🧪' },
+          { id: 'research', name: '研究结论', icon: '🔬', href: '/research' },
           { id: 'settings', name: '系统设置', icon: '⚙️' },
         ];
 
@@ -818,8 +775,7 @@
           bets: 5,
           pool_size: 11,
           bankers: 2,
-          drags: 10,
-          plan_type: 'disjoint_6'
+          drags: 10
         });
 
         const generating = ref(false);
@@ -845,6 +801,15 @@
         });
         const btRunning = ref(false);
         const btResult = ref(null);
+        const optimizationResults = ref({});
+        const optimizationLoading = ref(false);
+        const loadOptimization = async () => {
+          if(optimizationLoading.value || Object.keys(optimizationResults.value).length) return;
+          optimizationLoading.value=true;
+          try { const res=await fetch('/api/backtest/optimization'); const data=await res.json(); if(res.ok) optimizationResults.value=data.backtest_results; } catch(e) { console.error(e); }
+          finally { optimizationLoading.value=false; }
+        };
+        const selectTab = id => { currentTab.value=id; if(id==='backtest')loadOptimization(); };
 
         const maxSingleBets = computed(() => {
           return Math.floor(80 / genForm.pick_n);
@@ -854,7 +819,7 @@
 
         const loadOverview = async () => {
           try {
-            const res = await fetch('/api/overview');
+            const res = await authFetch('/api/overview');
             const data = await res.json();
             overview.value = data;
             configSeed.value = data.master_seed;
@@ -874,7 +839,7 @@
             if (filterStatus.value !== null) params.append('status', filterStatus.value);
             if (params.toString()) url += '?' + params.toString();
 
-            const res = await fetch(url);
+            const res = await authFetch(url);
             records.value = await res.json();
           } catch (e) {
             console.error('加载方案库失败', e);
@@ -883,7 +848,7 @@
 
         const loadDraws = async () => {
           try {
-            const res = await fetch('/api/draws?limit=25');
+            const res = await authFetch('/api/draws?limit=25');
             drawsList.value = await res.json();
           } catch (e) {
             console.error('加载开奖历史失败', e);
@@ -893,7 +858,7 @@
         const syncDraws = async () => {
           syncing.value = true;
           try {
-            const res = await fetch('/api/draws/sync', { method: 'POST' });
+            const res = await authFetch('/api/draws/sync', { method: 'POST' });
             const data = await res.json();
             if (data.success) {
               showToast(data.message, 'success');
@@ -923,11 +888,10 @@
               pool_size: genForm.pool_size,
               bankers: genForm.bankers,
               drags: genForm.drags,
-              plan_type: genForm.plan_type,
               auto_save: false
             };
 
-            const res = await fetch('/api/plans/generate', {
+            const res = await authFetch('/api/plans/generate', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(payload)
@@ -947,16 +911,11 @@
         };
 
         const applyPreset = (preset) => {
-          if (preset === 'disjoint_6') {
-            genForm.pick_n = 10;
-            genForm.mode = 'optimized';
-            genForm.plan_type = 'disjoint_6';
-            genForm.number_mode = 'fixed';
-          } else if (preset === 'disjoint_11') {
-            genForm.pick_n = 10;
-            genForm.mode = 'optimized';
-            genForm.plan_type = 'disjoint_11';
-            genForm.number_mode = 'fixed';
+          if (preset === 'small_prize_3') {
+            genForm.pick_n = 4;
+            genForm.mode = 'single_multi';
+            genForm.bets = 3;
+            genForm.number_mode = 'per_issue';
           } else if (preset === 'single_5') {
             genForm.pick_n = 10;
             genForm.mode = 'single_multi';
@@ -977,11 +936,6 @@
             genForm.mode = 'compound';
             genForm.pool_size = 11;
             genForm.number_mode = 'fixed';
-          } else if (preset === 'barbell_hedge') {
-            genForm.pick_n = 10;
-            genForm.mode = 'optimized';
-            genForm.plan_type = 'barbell_hedge';
-            genForm.number_mode = 'fixed';
           }
           generatePlan();
         };
@@ -990,7 +944,7 @@
           if (!currentPlan.value) return;
           savingPlan.value = true;
           try {
-            const res = await fetch('/api/records', {
+            const res = await authFetch('/api/records', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(currentPlan.value)
@@ -1014,7 +968,7 @@
         const settleRecords = async () => {
           settling.value = true;
           try {
-            const res = await fetch('/api/records/settle', { method: 'POST' });
+            const res = await authFetch('/api/records/settle', { method: 'POST' });
             const data = await res.json();
             if (data.success) {
               showToast(data.message, 'success');
@@ -1033,7 +987,7 @@
         const deleteRecord = async (id) => {
           if (!confirm('确定要从方案库中删除该条记录吗？')) return;
           try {
-            const res = await fetch(`/api/records/${id}`, { method: 'DELETE' });
+            const res = await authFetch(`/api/records/${id}`, { method: 'DELETE' });
             const data = await res.json();
             if (data.success) {
               showToast('已删除记录', 'success');
@@ -1047,7 +1001,7 @@
 
         const updateMasterSeed = async () => {
           try {
-            const res = await fetch('/api/config', {
+            const res = await authFetch('/api/config', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ master_seed: configSeed.value })
@@ -1065,7 +1019,7 @@
         const runCustomBacktest = async () => {
           btRunning.value = true;
           try {
-            const res = await fetch('/api/backtest/custom', {
+            const res = await authFetch('/api/backtest/custom', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(btForm)
@@ -1109,9 +1063,12 @@
 
           if (currentPlan.value.compound_numbers && currentPlan.value.compound_numbers.length > 0) {
             text += `复式号码: ` + currentPlan.value.compound_numbers.map(padZero).join(' ') + '\n';
+          } else if (currentPlan.value.bankers && currentPlan.value.bankers.length > 0) {
+            text += `胆码: ` + currentPlan.value.bankers.map(padZero).join(' ') + '\n';
+            text += `拖码: ` + currentPlan.value.drags.map(padZero).join(' ') + '\n';
           } else if (currentPlan.value.tickets) {
             currentPlan.value.tickets.forEach((t, i) => {
-              text += `第${padZero(i + 1)}注: ` + t.map(padZero).join(' ') + '\n';
+              text += `第${padZero(i + 1)}注（选${t.length}）: ` + t.map(padZero).join(' ') + '\n';
             });
           }
 
@@ -1128,6 +1085,7 @@
 
         return {
           currentTab,
+          selectTab,
           tabs,
           overview,
           toast,
@@ -1146,6 +1104,8 @@
           btForm,
           btRunning,
           btResult,
+          optimizationResults,
+          optimizationLoading,
           maxSingleBets,
           padZero,
           syncDraws,

@@ -41,7 +41,7 @@ class OptimizationComparison:
     any_prize_boost_pct: float  # 任意奖概率提升百分比
 
 
-def evaluate_structure_comparison(budget: float = 22.0) -> OptimizationComparison:
+def evaluate_structure_comparison(budget: float = 22.0, master_seed: int = 886688) -> OptimizationComparison:
     """
     对比同等预算下：复式 vs 分散单式 的数学特征。
 
@@ -59,11 +59,16 @@ def evaluate_structure_comparison(budget: float = 22.0) -> OptimizationCompariso
 
     # 分散单式11注
     bets = int(budget // BET_COST)
-    p_single_jackpot = 1.0 - (1.0 - p1) ** bets
+    from src.probability import portfolio_probabilities
+    if bets != 11:
+        raise ValueError("当前结构比较使用22元固定预算")
+    _, actual_tickets, _ = generate_optimized_portfolio("fixed", master_seed, "disjoint_11")
+    probabilities = portfolio_probabilities(actual_tickets)
+    p_single_jackpot = probabilities["top_prize"]["value"]
     p_single_win_one = sum(
         hypergeometric_hit_prob(10, h) for h in [10, 9, 8, 7, 6, 5, 0]
     )
-    p_single_any = 1.0 - (1.0 - p_single_win_one) ** bets
+    p_single_any = probabilities["any_prize"]["value"]
 
     jackpot_boost = (p_single_jackpot - p_comp_jackpot) / p_comp_jackpot
     any_boost = (p_single_any - p_comp_any) / p_comp_any
@@ -101,21 +106,32 @@ def generate_optimized_portfolio(
     issue: str,
     master_seed: int = 886688,
     mode: str = "disjoint_11",
+    *, per_issue: bool = False,
 ) -> tuple[str, list[list[int]], str]:
     """
     生成数学优化后的号码组合。
 
-    - disjoint_11: 11注低重叠单式（22元，头奖率最高、见奖率约70%）
+    - disjoint_11: 11注低重叠单式（22元，概率按票组计算）
     - full_coverage_8: 8注完全不重叠单式（16元，全盘80个号码100%无死角覆盖）
     - barbell_hedge: 杠铃对冲（5注选十冲头奖10元 + 3注选四稳回血6元 = 16元）
     """
+    seed_tag = f"{master_seed}:{issue}" if per_issue else str(master_seed)
+    if mode == 'compound11_return':
+        from src.compound11 import return_tickets
+        from src.play_plans import NumberMode, generate_compound
+        # Use the exact original compound pool: only ticket multiplicities change.
+        pool = generate_compound(10, issue, 11, master_seed,
+            NumberMode.PER_ISSUE if per_issue else NumberMode.FIXED).compound_numbers
+        order = _deterministic_permutation(f'compound11_return:{seed_tag}', 11)
+        tickets = return_tickets([pool[i-1] for i in order])
+        return mode, tickets, '11号池回本组票：选十1注8倍＋3注各1倍，22元；4种单式，头奖触达下降，期望奖金不增加'
     if mode in {"full_coverage_8", "disjoint_6", "disjoint_5"}:
         bets = {"disjoint_5": 5, "disjoint_6": 6, "full_coverage_8": 8}[mode]
-        key = f"full_coverage_8:{master_seed}"
+        key = f"full_coverage_8:{seed_tag}"
         shuffled = _deterministic_permutation(key, 80)
         tickets = [sorted(shuffled[i * 10 : (i + 1) * 10]) for i in range(bets)]
         if mode == "full_coverage_8":
-            desc = "8注完全不重叠选十（16元，100%覆盖全盘80个号码，开奖号必在票中）"
+            desc = "8注完全不重叠选十（16元，100%覆盖全盘80个号码）"
         elif mode == "disjoint_6":
             desc = "6注完全不重叠选十（12元，覆盖60个号，期望吃进15/20个开奖号）"
         else:
@@ -124,21 +140,23 @@ def generate_optimized_portfolio(
 
     if mode == "barbell_hedge":
         # 5注选十 + 3注选四
-        key10 = f"barbell_10:{master_seed}"
+        key10 = f"barbell_10:{seed_tag}"
         shuffled = _deterministic_permutation(key10, 80)
         tickets10 = [sorted(shuffled[i * 10 : (i + 1) * 10]) for i in range(5)]
-        desc = "杠铃策略：5注选十冲击千万头奖(10元) + 3注选四高胜率垫底(6元)"
-        return "barbell_hedge", tickets10, desc
+        shuffled4 = _deterministic_permutation(f"barbell_4:{seed_tag}", 80)
+        tickets4 = [sorted(shuffled4[i * 4 : (i + 1) * 4]) for i in range(3)]
+        desc = "杠铃策略：5注选十冲击千万头奖(10元) + 3注选四(6元)"
+        return "barbell_hedge", tickets10 + tickets4, desc
 
     # 默认 disjoint_11
-    key80 = f"full_coverage_8:{master_seed}"
+    key80 = f"full_coverage_8:{seed_tag}"
     shuffled = _deterministic_permutation(key80, 80)
     tickets = [sorted(shuffled[i * 10 : (i + 1) * 10]) for i in range(8)]
-    key_extra = f"disjoint_extra_3:{master_seed}"
+    key_extra = f"disjoint_extra_3:{seed_tag}"
     shuffled_extra = _deterministic_permutation(key_extra, 80)
     for i in range(3):
         tickets.append(sorted(shuffled_extra[i * 10 : (i + 1) * 10]))
-    desc = "11注分散选十单式（22元，同预算下头奖概率+15%，任意奖中奖率由27%提升至70%）"
+    desc = "11注分散选十单式（22元）；概率按实际票组计算，任意奖使用均匀开奖模拟估计"
     return "disjoint_11", tickets, desc
 
 
@@ -170,7 +188,7 @@ def backtest_optimization_strategies(
         max_hits = 0
         fixed_sum = 0.0
         for r in records:
-            res = settle_tickets(10, r.numbers, tickets)
+            res = settle_tickets(10, r.numbers, tickets, issue=r.issue)
             if res["hit_any"]:
                 any_prize_count += 1
             if res["hit_top"]:
@@ -180,6 +198,9 @@ def backtest_optimization_strategies(
 
         results[name] = {
             "periods": n,
+            "first_issue": records[0].issue if records else None,
+            "last_issue": records[-1].issue if records else None,
+            "scope": "历史描述性回放，策略未经该历史独立验证",
             "cost_per": cost_per,
             "total_cost": cost_per * n,
             "any_prize_count": any_prize_count,

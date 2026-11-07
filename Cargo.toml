@@ -1,0 +1,39 @@
+[package]
+name = "lottery-k8"
+version = "3.0.0"
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+name = "lottery_core"
+path = "rust/src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "lottery-server"
+path = "rust/src/main.rs"
+
+[dependencies]
+axum = "=0.8.9"
+tokio = { version = "=1.52.3", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "signal", "sync", "time", "fs"] }
+tokio-util = { version = "0.7", features = ["io"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_urlencoded = "0.7"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+pbkdf2 = "0.12"
+subtle = "2.6"
+rand = "0.8"
+hex = "0.4"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+csv = "1.3"
+uuid = "1"
+flate2 = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+

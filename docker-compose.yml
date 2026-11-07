@@ -1,14 +1,27 @@
-version: '3.8'
-
 services:
   lotter-k8:
+    image: lottery-k8:${APP_VERSION:-local}
     build: .
     container_name: lotter-k8-web
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8000}:8000"
     volumes:
       # 持久化存储开奖历史和方案记录
       - ./data:/app/data
+      - ./backups:/app/backups:ro
     environment:
       - TZ=Asia/Shanghai
+      - OPENBLAS_NUM_THREADS=1
+      - OMP_NUM_THREADS=1
+      - LOTTERY_REQUIRE_HTTPS=${LOTTERY_REQUIRE_HTTPS:-0}
+      - LOTTERY_TRUST_PROXY=${LOTTERY_TRUST_PROXY:-0}
+      - APP_IMAGE_DIGEST=${APP_IMAGE_DIGEST:-unrecorded_local_environment}
+    init: true
+    mem_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

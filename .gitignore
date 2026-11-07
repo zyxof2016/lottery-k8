@@ -6,3 +6,14 @@ venv/
 *.log
 .idea/
 .vscode/
+data/research_runs/
+data/confirmations/
+data/*.sqlite3*
+data/auth.json
+data/admin-password.txt
+backups/
+target/
+liblottery_core.so
+lottery-server
+benchmarks/results/
+data/runtime-cache/

@@ -64,7 +64,7 @@ def walk_forward_play(
             banker_count=banker_count,
             drag_count=drag_count,
         )
-        result = settle_tickets(pick_n, record.numbers, plan.expanded_tickets())
+        result = settle_tickets(pick_n, record.numbers, plan.expanded_tickets(), issue=record.issue)
 
         cost_per = plan.cost
         bets = plan.bet_count
@@ -107,28 +107,3 @@ def walk_forward_play(
         avg_max_hits=max_hits_sum / n if n else 0.0,
         net_fixed=total_fixed - total_cost,
     )
-
-
-def compare_default_plays(
-    records: list[DrawRecord],
-    pick_n: int,
-    master_seed: int = 886688,
-) -> list[PlayBacktestResult]:
-    """对比选N下三种主推方案。"""
-    configs: list[tuple[PlayMode, dict]] = [
-        (PlayMode.SINGLE_MULTI, {"bet_count": min(5, 80 // pick_n)}),
-        (PlayMode.COMPOUND, {"pool_size": pick_n + 1}),
-    ]
-    if pick_n >= 2:
-        b = min(2, pick_n - 1)
-        need = pick_n - b
-        configs.append(
-            (
-                PlayMode.DANTUO,
-                {"banker_count": b, "drag_count": need + 2},
-            )
-        )
-    return [
-        walk_forward_play(records, pick_n, mode, master_seed=master_seed, **kwargs)
-        for mode, kwargs in configs
-    ]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from src.storage import atomic_write
 
 DEFAULT_CONFIG_PATH = Path("data/config.json")
 DEFAULT_MASTER_SEED = 886688
@@ -30,9 +31,8 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH) -> AppConfig:
 
 def save_config(config: AppConfig, path: Path = DEFAULT_CONFIG_PATH) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    atomic_write(path,
         json.dumps(config.to_dict(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
     )
 
 
