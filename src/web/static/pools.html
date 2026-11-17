@@ -279,7 +279,7 @@ Vue.createApp({
     fixedAlignReverse:['single:omission','fusion_adaptive','weight_perturbed','without:hot_number','without:cold_number','without:omission','without:follow_last','without:avoid_last_hot','marginal_eb','pooled_logistic','ridge_rank','pairwise_rank'],
     fixedAlignOrder:['ridge_rank','pairwise_rank','transition_ridge','single:cold_number','fusion_adaptive','weight_perturbed','pooled_logistic','without:odd_even_balance','single:zone_rotation','without:cold_number','without:omission','without:avoid_last_hot','single:omission','without:follow_last','without:hot_number','single:hot_number','fusion_equal','single:odd_even_balance','without:zone_rotation','single:avoid_last_hot','marginal_eb','uniform','cover_rank','single:follow_last'],
     pools:[],poolsBusy:false,poolsMessage:'',poolSearch:'',poolSort:'size',openPool:'',rankSpan:80,busy:false,error:'',targets:[10,15,18,20],seq:0,
-    pairwiseStudy:null,pairwiseError:'',coverStudy:null,coverError:'',minimumTarget:5,minimumCoverage:.5,poolLimit:20,minimumTargets:[5,10,15,18,20],rankingSource:'original'}},
+    pairwiseStudy:null,pairwiseError:'',coverStudy:null,coverError:'',minimumTarget:5,minimumCoverage:.5,poolLimit:20,minimumTargets:[5,10,15,18,20],rankingSource:'original',readQueue:null}},
   computed:{
     currentMinimumPool(){return this.selected?.minimum_pool?.[this.rankingSource]},
     minimumStudy(){return this.overview.minimum_pool?.algorithms[this.algorithm]},
@@ -387,8 +387,15 @@ Vue.createApp({
     isOpenPool(pool){return !!this.openedPool&&this.openedPool.name===pool.name},
     pairwiseLabel(name){return {pairwise_rank:'成对学习排序（候选）',fusion_adaptive:'原自适应融合',ridge_rank:'原岭回归排序',uniform:'均匀排序对照'}[name]||name},
     coverLabel(name){return {cover_rank:'全覆盖最小池排序（候选）',fusion_adaptive:'原自适应融合',pairwise_rank:'成对学习排序',ridge_rank:'原岭回归排序',uniform:'均匀排序对照'}[name]||name},
-    async read(url){const r=await fetch(url,{credentials:'same-origin'});let body=null;try{body=await r.json()}catch(_){}
-      if(!r.ok)throw new Error(body?.detail||('请求失败 '+r.status));return body},
+    read(url){const request=async()=>{
+      for(let attempt=0;attempt<4;attempt++){
+        const r=await fetch(url,{credentials:'same-origin'});let body=null;
+        try{body=await r.json()}catch(_){if(r.ok)throw new Error('接口返回了无效JSON')}
+        if(r.status===503&&attempt<3){await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));continue}
+        if(!r.ok)throw new Error(body?.detail||('请求失败 '+r.status));return body;
+      }
+    };const result=(this.readQueue||Promise.resolve()).then(request);
+      this.readQueue=result.then(()=>undefined,()=>undefined);return result},
     async load(){const seq=++this.seq,issue=this.issue;this.busy=true;this.error='';this.view=null;
       history.replaceState(null,'','/pools?issue='+issue);
       try{const params=new URLSearchParams({minimum_target:this.minimumTarget,minimum_coverage:this.minimumCoverage,pool_limit:this.poolLimit});const view=await this.read('/api/recommendations/rank-coverage/'+issue+'?'+params);if(seq!==this.seq)return;this.view=view;
