@@ -67,6 +67,18 @@ window.LiveReviewMixin = {
       try { await navigator.clipboard.writeText(text); this.reviewNotice = '已复制完整11注头奖票组，共22元。'; }
       catch (e) { this.reviewNotice = '复制失败，请直接选中下方11注号码复制。'; }
     },
+    jackpotPrizeSplit(key) {
+      return this.jackpotTicketReviewPeriod?.rows.find(r => r.key === key)?.prize_split || null;
+    },
+    jackpotRowBand(plan) {
+      const range = this.jackpotTrialReport?.deep_review?.periods
+        .find(p => p.issue === this.jackpotTrialPeriod?.issue)
+        ?.rows.find(r => r.key === plan?.key)?.max_hits_reference?.central95_max_hits_range;
+      if (!range || range.length !== 2 || plan?.max_hits == null) return '';
+      if (plan.max_hits > range[1]) return '高于常见范围';
+      if (plan.max_hits < range[0]) return '低于常见范围';
+      return '落在常见范围';
+    },
     async viewJackpotPlan(key) {
       if (!this.jackpotTrialPeriod?.rows.some(r => r.key === key)) return;
       this.jackpotPlanKey = key;

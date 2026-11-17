@@ -175,7 +175,7 @@
                 <span class="text-xs bg-sky-600 text-white font-semibold px-2 py-0.5 rounded-full">20元 · 选九浮动头奖</span>
               </div>
               <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                选九10码复式共10注，预算20元；头奖概率按组合数学计算
+                保留完整10注、20元；沿用下方守号或换号设置，生成后查看精确见奖与回本概率
               </p>
             </button>
 
@@ -199,7 +199,7 @@
                 <span class="text-xs bg-purple-600 text-white font-semibold px-2 py-0.5 rounded-full">22元 · 一张打出</span>
               </div>
               <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                11注，预算22元；所选11号全开时产生11注选十全中，号码集中，不能保证中奖
+                保留完整11注、22元；沿用下方守号或换号设置，生成后查看精确见奖与回本概率
               </p>
             </button>
 
@@ -341,6 +341,23 @@
             <template v-else>按实际重复注数和交叠结构精确计算。</template>
             基础固定奖金期望 {{ currentPlan.probabilities.expected_fixed_prize.toFixed(2) }} 元（不含该期规则下的浮动奖、额外派奖和限赔调整）。
           </p>
+          <div v-if="currentPlan.compound_analysis" id="compound-analysis" class="p-4 text-xs bg-sky-50 border-b border-sky-100 space-y-2">
+            <p class="font-bold">完整复式：选{{ currentPlan.pick_n }}复{{ currentPlan.compound_analysis.pool_size }} · {{ currentPlan.bet_count }}注 · {{ currentPlan.cost }}元</p>
+            <p>{{ currentPlan.number_mode === 'fixed' ? '当前为长期守号，同一种子会复用同一号码池。' : '当前为按期换号，同期同种子可重复生成相同号码池。' }}换号与守号的单期理论概率相同。</p>
+            <button @click="backtestCurrentCompound" :disabled="btRunning" class="underline font-bold disabled:opacity-50">按当前完整复式与选号机制回测</button>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <p>命中号码获奖<br><strong>{{ (currentPlan.compound_analysis.positive_hit_prize*100).toFixed(2) }}%</strong></p>
+              <p>仅零命中返奖<br><strong>{{ (currentPlan.compound_analysis.zero_hit_only*100).toFixed(2) }}%</strong></p>
+              <p>整组回本概率<br><strong>{{ currentPlan.compound_analysis.break_even_bounds.map(p=>(p*100).toFixed(4)).join('～') }}%</strong></p>
+              <p>整组盈利概率<br><strong>{{ currentPlan.compound_analysis.profitable_bounds.map(p=>(p*100).toFixed(4)).join('～') }}%</strong></p>
+            </div>
+            <p>{{ currentPlan.compound_analysis.floating_note }}返2元也计作见奖，见奖不等于整组回本。</p>
+            <details><summary class="cursor-pointer">号码池命中几个，完整复式共得多少奖金</summary>
+              <div class="overflow-x-auto"><table class="w-full text-right mt-2"><thead><tr><th class="p-2">池内命中数</th><th class="p-2">发生概率</th><th class="p-2">整组固定奖金</th><th class="p-2">浮动奖注数</th><th class="p-2">固定奖净额</th></tr></thead><tbody>
+                <tr v-for="row in currentPlan.compound_analysis.pool_hit_outcomes" :key="row.pool_hits"><td class="p-2">{{ row.pool_hits }}</td><td class="p-2">{{ (row.probability*100).toFixed(4) }}%</td><td class="p-2">{{ row.fixed_prize }}元</td><td class="p-2">{{ row.floating_top_tickets }}</td><td class="p-2">{{ (row.fixed_prize-currentPlan.cost).toFixed(2) }}元</td></tr>
+              </tbody></table></div>
+            </details>
+          </div>
           <!-- 方案号码列表 -->
           <div class="p-5 space-y-3 max-h-[600px] overflow-y-auto">
             <!-- 复式单个大号池 -->
@@ -647,6 +664,13 @@
               <label class="block text-slate-600 mb-1">复式号码数</label>
               <input v-model.number="btForm.pool_size" type="number" :min="btForm.pick_n + 1" max="15" class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2">
             </div>
+            <div>
+              <label class="block text-slate-600 mb-1">回测选号机制</label>
+              <select v-model="btForm.number_mode" class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2">
+                <option value="fixed">长期守号固定</option>
+                <option value="per_issue">按期号换号</option>
+              </select>
+            </div>
             <div class="flex items-end">
               <button 
                 @click="runCustomBacktest" 
@@ -661,6 +685,12 @@
           <div v-if="btResult" class="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
             <div class="font-bold text-slate-800 text-sm">
               回测报告: 选{{ btResult.pick_n }} (共 {{ btResult.total_draws }} 期数据)
+            </div>
+            <p>{{ btResult.first_issue }}～{{ btResult.last_issue }} · {{ btResult.number_mode === 'fixed' ? '长期守号' : '按期换号' }}。历史回放，不是实际发布或购票成绩。</p>
+            <div v-if="btResult.compound_review" id="compound-backtest" class="space-y-1">
+              <p>全周期：命中号码获奖 {{ btResult.compound_review.full.positive_hit_prize_periods }} 期；仅零命中返奖 {{ btResult.compound_review.full.zero_hit_only_periods }} 期；固定奖回本 {{ btResult.compound_review.full.fixed_break_even_periods }} 期；最长连续无奖 {{ btResult.compound_review.full.longest_no_prize_streak }} 期。</p>
+              <p>最近 {{ btResult.compound_review.recent120.periods }} 期：见奖 {{ btResult.compound_review.recent120.any_prize_periods }} 期，其中仅零命中返奖 {{ btResult.compound_review.recent120.zero_hit_only_periods }} 期；固定奖回本 {{ btResult.compound_review.recent120.fixed_break_even_periods }} 期，固定奖净额 {{ btResult.compound_review.recent120.net_fixed }} 元。</p>
+              <p>浮动奖额未知的期数：{{ btResult.compound_review.full.floating_prize_periods }}。上述奖金及回本只按固定奖计算。</p>
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center pt-2">
               <div class="p-2 bg-white rounded border border-slate-200">
@@ -796,6 +826,7 @@
         const btForm = reactive({
           pick_n: 10,
           mode: 'single_multi',
+          number_mode: 'fixed',
           bets: 5,
           pool_size: 11
         });
@@ -925,17 +956,14 @@
             genForm.pick_n = 9;
             genForm.mode = 'compound';
             genForm.pool_size = 10;
-            genForm.number_mode = 'fixed';
           } else if (preset === 'pick9_comp11') {
             genForm.pick_n = 9;
             genForm.mode = 'compound';
             genForm.pool_size = 11;
-            genForm.number_mode = 'fixed';
           } else if (preset === 'pick10_comp11') {
             genForm.pick_n = 10;
             genForm.mode = 'compound';
             genForm.pool_size = 11;
-            genForm.number_mode = 'fixed';
           }
           generatePlan();
         };
@@ -1037,6 +1065,15 @@
           }
         };
 
+        const backtestCurrentCompound = async () => {
+          const plan = currentPlan.value;
+          if (!plan || !plan.compound_numbers || !plan.compound_numbers.length) return;
+          Object.assign(btForm, {pick_n: plan.pick_n, mode: 'compound',
+            pool_size: plan.compound_numbers.length, number_mode: plan.number_mode});
+          currentTab.value = 'backtest';
+          await runCustomBacktest();
+        };
+
         const getCoveredNumberCount = (plan) => {
           const s = new Set();
           if (plan.compound_numbers) plan.compound_numbers.forEach(n => s.add(n));
@@ -1116,6 +1153,7 @@
           deleteRecord,
           updateMasterSeed,
           runCustomBacktest,
+          backtestCurrentCompound,
           getCoveredNumberCount,
           isHitNumber,
           countHits,

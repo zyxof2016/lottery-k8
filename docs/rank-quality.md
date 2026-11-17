@@ -19,3 +19,5 @@ python -m src.research.rank_focus --history data/kl8_history.csv --output /新�
 ```
 
 `/api/recommendations/rank-focus`只读返回已校验报告，文件入口位于`/api/recommendations/rank-focus/files/`。报告、完整压缩轨迹单独存于`data/rank_focus`，不覆盖原OOS、冻结61方案、80球排名或时间戳。
+
+后续把训练目标改成“缩短覆盖全部20个开奖号的前缀”的候选，见[全覆盖最小池](cover-rank.md)。该候选同样不替换默认排序。

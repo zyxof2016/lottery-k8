@@ -93,7 +93,7 @@ function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve
 test('default research window requests120 publications and preserves selected issue, size and pools',async()=>{
   const {state}=setup(),calls=[];state.prospectiveSize=40;state.savedPools=[{id:'original-pool'}];
   state.read=async url=>{calls.push(url);return {periods:[{issue:'2026281',status:'settled'}],review_window:{requested_limit:120}}};
-  await state.loadProspectiveReview();assert.deepEqual(calls,['/api/recommendations/prospective-review?limit=120']);
+  await state.loadProspectiveReview();assert.deepEqual(calls,['/api/recommendations/prospective-review?limit=120&compact=true&detail_issue=2026281']);
   assert.equal(state.prospectiveIssue,'2026281');assert.equal(state.prospectiveSize,40);
   assert.equal(state.savedPools[0].id,'original-pool');assert.equal(state.prospectiveWindowScope.requested_limit,120);
 });
@@ -110,9 +110,69 @@ test('stale window success cannot clear busy state or overwrite the latest resul
 test('stale failure cannot erase a newer window and export uses the returned scope',async()=>{
   const {state}=setup(),old=deferred(),latest=deferred();let n=0;state.read=()=>++n===1?old.promise:latest.promise;
   const first=state.loadProspectiveReview();state.prospectiveLimit=60;const second=state.loadProspectiveReview();
-  latest.resolve({periods:[{issue:'2026281',status:'settled'}],review_window:{requested_limit:60}});await second;
+  latest.resolve({periods:[{issue:'2026281',status:'settled',rows:[]}],review_window:{requested_limit:60}});await second;
   old.reject(Error('old request failed'));await first;
   assert.equal(state.prospectiveError,'');assert.equal(state.prospectiveWindowScope.requested_limit,60);
-  state.prospectiveLimit=120;let filename;state.save=(blob,name)=>{filename=name};state.downloadProspectiveReview();
+  state.prospectiveLimit=120;let filename;state.save=(blob,name)=>{filename=name};await state.downloadProspectiveReview();
   assert.equal(filename,'prospective-trials-2026281-window60.json');
+});
+
+test('compact delivery follows the server selection and lazily loads old period details',async()=>{
+  const {state}=setup(),urls=[];state.savedPools=[{id:'keep'}];
+  state.read=async url=>{urls.push(url);return {periods:[{issue:'2026280',rows:[]}],delivery:{mode:'selected_period',selected_issue:'2026280'}}};
+  await state.loadProspectiveReview();assert.equal(state.prospectiveIssue,'2026280');
+  await state.loadProspectiveReview();assert.match(urls[1],/detail_issue=2026280$/);
+  assert.equal(state.savedPools[0].id,'keep');assert.equal(state.prospectiveBusy,false);
+});
+test('compact export fetches all details at the returned window and verifies the source identity',async()=>{
+  const {state}=setup();const full={content_sha256:'source',calibration:{content_sha256:'scores'},
+    review_window:{requested_limit:60,content_sha256:'window'},periods:[{issue:'2026281',rows:[]},{issue:'2026280',rows:[]}]};
+  state.prospectiveReport={...full,periods:[{issue:'2026281',rows:[]},{issue:'2026280',rows:null}],delivery:{mode:'selected_period'}};
+  state.prospectiveLimit=120;const urls=[];let exported;state.read=async url=>{urls.push(url);return full};
+  state.save=(blob,name)=>{exported={blob,name}};await state.downloadProspectiveReview();
+  assert.deepEqual(urls,['/api/recommendations/prospective-review?limit=60']);
+  assert.equal(exported.name,'prospective-trials-2026281-window60.json');
+  assert.deepEqual(JSON.parse(await exported.blob.text()),full);assert.equal(state.prospectiveExportBusy,false);
+});
+test('failed or changed full exports preserve the displayed report and saved pools',async()=>{
+  for(const response of [Error('network failed'),{content_sha256:'changed',periods:[]},
+    {content_sha256:'same',periods:[{rows:null}]}]){
+    const {state}=setup();const snapshot=state.prospectiveReport={content_sha256:'same',periods:[],delivery:{mode:'selected_period'}};
+    state.savedPools=[{id:'keep'}];state.read=async()=>{if(response instanceof Error)throw response;return response};
+    state.save=()=>assert.fail('must not export a partial or different report');await state.downloadProspectiveReview();
+    assert.ok(state.prospectiveExportError);assert.equal(state.prospectiveError,'');assert.equal(state.prospectiveReport,snapshot);
+    assert.equal(state.savedPools[0].id,'keep');assert.equal(state.prospectiveExportBusy,false);
+  }
+});
+test('an in-flight export is deduplicated and cannot save after the display is refreshed',async()=>{
+  const {state}=setup(),pending=deferred();const full={content_sha256:'same',periods:[]};
+  state.prospectiveReport={...full,delivery:{mode:'selected_period'}};let reads=0;
+  state.read=()=>{reads++;return pending.promise};state.save=()=>assert.fail('display changed');
+  const first=state.downloadProspectiveReview();await state.downloadProspectiveReview();assert.equal(reads,1);
+  state.prospectiveReport={...full};pending.resolve(full);await first;
+  assert.ok(state.prospectiveExportError);assert.equal(state.prospectiveExportBusy,false);
+});
+
+test('paired coverage follows the selected original issue and size without changing pools',()=>{
+  const {state}=setup();const rows=JSON.stringify(state.prospectiveReport.periods);
+  state.prospectiveReport.coverage_audit={periods:[{issue:'2026281',rows:[{size:20,hit_delta:2},{size:40,hit_delta:-1}]}],
+    summaries:[{size:20,periods:20},{size:40,periods:19}]};
+  assert.equal(state.prospectiveCoverageRows[0].hit_delta,2);
+  assert.equal(state.prospectiveCoverageSummaries[0].periods,20);
+  state.prospectiveSize=40;assert.equal(state.prospectiveCoverageRows[0].hit_delta,-1);
+  assert.equal(state.prospectiveCoverageSummaries[0].periods,19);
+  state.prospectiveIssue='missing';assert.equal(state.prospectiveCoverageRows.length,0);
+  assert.equal(JSON.stringify(state.prospectiveReport.periods),rows);
+});
+test('older reports keep their original rows without a paired coverage audit',()=>{
+  const {state}=setup();assert.equal(state.prospectiveCoverage,null);
+  assert.equal(state.prospectiveCoverageRows.length,0);assert.equal(state.prospectiveCoverageSummaries.length,0);
+  assert.equal(state.prospectiveRows.length,6);
+});
+test('full export rejects a different paired audit while preserving the display',async()=>{
+  const {state}=setup();const snapshot=state.prospectiveReport={content_sha256:'same',periods:[],
+    coverage_audit:{content_sha256:'shown'},delivery:{mode:'selected_period'}};
+  state.read=async()=>({content_sha256:'same',periods:[],coverage_audit:{content_sha256:'different'}});
+  state.save=()=>assert.fail('changed paired audit');await state.downloadProspectiveReview();
+  assert.ok(state.prospectiveExportError);assert.equal(state.prospectiveReport,snapshot);
 });

@@ -26,6 +26,29 @@ test('the 11-number compound preset and copy text keep the full compound pool',a
   assert.match(copied(),/复式号码: 01 02 03 04 05 06 07 08 09 10 11/);assert.match(copied(),/金额: 22 元/);
 });
 
+test('all full compound presets respect the chosen fixed or per-issue number mode',async()=>{
+  for(const mode of ['fixed','per_issue']){
+    const {state,calls}=setup();state.genForm.issue='2030001';state.genForm.number_mode=mode;
+    for(const preset of ['pick9_comp10','pick9_comp11','pick10_comp11']){
+      state.applyPreset(preset);await new Promise(setImmediate);
+    }
+    assert.deepEqual(calls.map(c=>[c.payload.pick_n,c.payload.pool_size,c.payload.number_mode]),
+      [[9,10,mode],[9,11,mode],[10,11,mode]]);
+  }
+});
+
+test('compound replay carries the displayed pool size, play and number mode',async()=>{
+  const {state,calls}=setup();
+  state.currentPlan.value={pick_n:9,mode:'compound',number_mode:'per_issue',compound_numbers:[1,2,3,4,5,6,7,8,9,10]};
+  await state.backtestCurrentCompound();
+  assert.equal(state.currentTab.value,'backtest');
+  assert.equal(calls[0].url,'/api/backtest/custom');
+  assert.equal(calls[0].payload.pick_n,9);
+  assert.equal(calls[0].payload.pool_size,10);
+  assert.equal(calls[0].payload.mode,'compound');
+  assert.equal(calls[0].payload.number_mode,'per_issue');
+});
+
 test('the real Vue compiler accepts the generator page template',()=>{
   const context=vm.createContext({console});context.window=context;
   vm.runInContext(fs.readFileSync('src/web/static/vendor/vue-3.5.24.js','utf8'),context);

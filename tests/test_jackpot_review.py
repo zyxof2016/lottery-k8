@@ -58,6 +58,19 @@ class JackpotTicketReviewTests(unittest.TestCase):
                 self.assertIsNone(ticket[key])
         settled = ticket_review(self.report(tickets), self.data)['periods'][0]['rows'][0]
         self.assertEqual(settled['best_ticket_indices'], [1, 2])
+        self.assertFalse(pending['rows'][0]['prize_split']['known'])
+        self.assertEqual(settled['prize_split'], {'known': True, 'zero_hit_tickets': 0, 'zero_hit_prize': 0,
+            'awarded_positive_tickets': 2, 'awarded_positive_prize': 6, 'only_zero_hit_prize': False})
+
+    def test_prize_split_separates_zero_hit_consolation_from_positive_hits(self):
+        missed = list(range(21, 31))
+        mixed = ticket_review(self.report([list(range(1, 6)) + list(range(21, 26)), missed]), self.data)
+        split = mixed['periods'][0]['rows'][0]['prize_split']
+        self.assertEqual(split, {'known': True, 'zero_hit_tickets': 1, 'zero_hit_prize': 2,
+            'awarded_positive_tickets': 1, 'awarded_positive_prize': 3, 'only_zero_hit_prize': False})
+        only_zero = ticket_review(self.report([missed, list(range(31, 41))]), self.data)
+        self.assertEqual(only_zero['periods'][0]['rows'][0]['prize_split']['only_zero_hit_prize'], True)
+        self.assertEqual(only_zero['periods'][0]['rows'][0]['prize_split']['zero_hit_prize'], 4)
 
     def test_zero_hit_prize_and_unconfirmed_floating_top_are_distinct(self):
         tickets = [list(range(21, 31)), list(range(1, 11))]
@@ -67,6 +80,9 @@ class JackpotTicketReviewTests(unittest.TestCase):
         self.assertEqual(rows[1]['result'], 'floating_top')
         self.assertEqual(rows[1]['distance_to_top'], 0)
         self.assertIsNone(rows[1]['total_prize'])
+        split = ticket_review(self.report(tickets), self.data)['periods'][0]['rows'][0]['prize_split']
+        self.assertFalse(split['known'])
+        self.assertIsNone(split['zero_hit_prize'])
 
     def test_issue_versioned_awards_and_verified_official_amounts_use_shared_settlement(self):
         tickets = [list(range(1, 9)) + [21, 22]]

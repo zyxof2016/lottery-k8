@@ -28,6 +28,7 @@ class PlayBacktestResult:
     theoretical_top: float
     avg_max_hits: float
     net_fixed: float
+    compound_review: dict | None = None
 
 
 def walk_forward_play(
@@ -51,6 +52,7 @@ def walk_forward_play(
     strategy_name = ""
     params = ""
     theory = 0.0
+    compound_rows = []
 
     for record in records:
         plan = generate_plan(
@@ -64,7 +66,15 @@ def walk_forward_play(
             banker_count=banker_count,
             drag_count=drag_count,
         )
-        result = settle_tickets(pick_n, record.numbers, plan.expanded_tickets(), issue=record.issue)
+        if mode == PlayMode.COMPOUND:
+            from src.compound_profile import outcome
+            hits = len(set(plan.compound_numbers) & record.numbers)
+            row = outcome(pick_n, len(plan.compound_numbers), hits, record.issue)
+            compound_rows.append(row)
+            result = {'max_hits': min(pick_n, hits), 'prize_fixed': row['fixed_prize'],
+                      'hit_top': row['top_prize'], 'hit_any': row['any_prize']}
+        else:
+            result = settle_tickets(pick_n, record.numbers, plan.expanded_tickets(), issue=record.issue)
 
         cost_per = plan.cost
         bets = plan.bet_count
@@ -88,6 +98,16 @@ def walk_forward_play(
 
     n = len(records)
     total_cost = cost_per * n
+    compound_review = None
+    if compound_rows:
+        from src.compound_profile import profile, summarize_outcomes
+        issues = [r.issue for r in records]
+        compound_review = {
+            'full': summarize_outcomes(compound_rows, issues, cost_per),
+            'recent120': summarize_outcomes(compound_rows[-120:], issues[-120:], cost_per),
+            'theoretical': profile(pick_n, len(plan.compound_numbers), issues[-1]),
+            'number_mode': number_mode.value,
+            'scope': 'descriptive_historical_replay_not_actual_published_results'}
     return PlayBacktestResult(
         pick_n=pick_n,
         mode=mode.value,
@@ -106,4 +126,5 @@ def walk_forward_play(
         theoretical_top=theory,
         avg_max_hits=max_hits_sum / n if n else 0.0,
         net_fixed=total_fixed - total_cost,
+        compound_review=compound_review,
     )

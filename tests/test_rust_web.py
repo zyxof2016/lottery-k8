@@ -104,6 +104,48 @@ class RustWebTests(unittest.TestCase):
         self.assertEqual((self.root/'data/admin-password.txt').read_bytes(),password)
         self.assertEqual(requests.post(self.url+'/api/auth/login',json={'username':'admin','password':'wrong'}).status_code,401)
 
+    def test_complete_compound_diagnostics_survive_real_http_save_archive_and_backtest(self):
+        for n, m, bets in ((9, 10, 10), (10, 11, 11)):
+            plan = self.post('/api/plans/generate', {'mode': 'compound', 'pick_n': n,
+                'pool_size': m, 'issue': '2020001', 'number_mode': 'per_issue'})['plan']
+            self.assertEqual((plan['bet_count'], plan['cost']), (bets, bets*2))
+            self.assertEqual(plan['probabilities']['any_prize']['method'], 'exact_complete_compound_hypergeometric')
+            saved = self.post('/api/records', plan)
+            record = next(r for r in self.get('/api/records') if r['id'] == saved['id'])
+            self.assertEqual(record['compound_numbers'], plan['compound_numbers'])
+            archive = plan['recommendation_archive']['archive_id']
+            raw = self.get(f'/api/recommendations/files/interactive/2020001/{archive}.json')
+            self.assertEqual(raw['payload']['plan']['compound_analysis'], plan['compound_analysis'])
+            detail = self.get('/api/recommendations/issues/2020001?archive=interactive:'+archive)['detail']
+            self.assertEqual(detail['summary']['bets'], bets)
+            report = self.post('/api/backtest/custom', {'mode': 'compound', 'pick_n': n,
+                'pool_size': m, 'number_mode': 'per_issue'})['report']
+            self.assertEqual(report['compound_review']['full']['periods'], 80)
+
+    def test_minimum_pool_real_http_uses_prior_calibration_and_preserves_unknown_outcomes(self):
+        (self.root/'data/recommendations.json').write_text(json.dumps({'research': small_config(weight_window=40).to_dict()}))
+        overview = self.get('/api/recommendations/rank-coverage')
+        pending = overview['issues'][0]['issue']
+        view = self.get('/api/recommendations/rank-coverage/'+pending+'?minimum_target=18&minimum_coverage=.5')
+        self.assertEqual(view['status'], 'pending')
+        from src.rank_coverage import ALGORITHMS
+        self.assertEqual(len(view['algorithms']), len(ALGORITHMS))
+        self.assertEqual(view['minimum_pool_settings'], {'target': 18, 'reference_coverage': .5, 'pool_limit': 20})
+        for row in view['algorithms']:
+            candidate = row['minimum_pool']
+            self.assertFalse(candidate['is_frozen'])
+            self.assertIsNone(candidate['candidate']['hits'])
+            self.assertLessEqual(candidate['candidate']['size'], 20)
+            self.assertEqual(candidate['candidate']['numbers'],
+                             candidate['candidate_ranking'][:candidate['candidate']['size']])
+            self.assertLess(candidate['candidate']['calibration_cutoff'], pending)
+        settled = self.get('/api/recommendations/rank-coverage/2020080?minimum_target=18&minimum_coverage=.5')
+        self.assertEqual(settled['status'], 'settled')
+        for row in settled['algorithms']:
+            pool = row['minimum_pool']['candidate']
+            self.assertEqual(pool['hits'], len(set(pool['numbers']) & set(settled['draw_numbers'])))
+        self.assertEqual(self.get('/api/records'), [])
+
     def test_native_reads_bridge_writes_and_shared_security(self):
         self.assertEqual(requests.post(self.url+'/api/config',json={'master_seed':3}).status_code,401)
         self.assertEqual(self.client.post(self.url+'/api/config',json={},headers={'X-CSRF-Token':''}).status_code,403)

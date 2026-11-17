@@ -12,6 +12,8 @@ router = APIRouter(prefix="/api/recommendations")
 DATA_ROOT = Path("data")
 COMPLEMENTARITY_REPORT = Path(__file__).parent / 'static/research/complementarity-v1.json'
 POOL11_REPORT = Path(__file__).parent / 'static/research/pool11-coverage-v1.json'
+PAIRWISE_REPORT = Path(__file__).parent / 'static/research/pairwise-rank-v1.json'
+COVER_REPORT = Path(__file__).parent / 'static/research/cover-rank-v1.json'
 
 
 @router.get('/jackpot-trial')
@@ -21,8 +23,11 @@ def jackpot_trial(limit: int = Query(30, ge=1, le=120)):
     from src.jackpot_diagnostics import deep_review
     try:
         report = review(DATA_ROOT, limit)
-        return {**report, 'study': read_checked(STUDY), 'ticket_review': ticket_review(report, DATA_ROOT),
-                'deep_review': deep_review(report)}
+        reviewed = ticket_review(report, DATA_ROOT)
+        splits = {period['issue']: {row['key']: row['prize_split'] for row in period['rows']}
+                  for period in reviewed['periods']}
+        return {**report, 'study': read_checked(STUDY), 'ticket_review': reviewed,
+                'deep_review': deep_review(report, splits)}
     except (ValueError, KeyError, OSError, TypeError) as exc:
         raise HTTPException(409, '选十头奖试验的来源、票组或签署校验失败') from exc
 
@@ -95,14 +100,22 @@ def live_review(limit: int = Query(30, ge=1, le=120)):
 
 
 @router.get('/prospective-review')
-def prospective_review(limit: int = Query(30, ge=1, le=120)):
+def prospective_review(limit: int = Query(30, ge=1, le=120),
+                       compact: bool = Query(False),
+                       detail_issue: str | None = Query(None, pattern=r'^\d{7}$')):
     from src.prospective_review import prospective_review as report
     from src.model_calibration import calibration_review
     from src.review_window import review_window
+    from src.coverage_pairs import coverage_pair_review
     try:
         result = report(DATA_ROOT, limit)
         calibration = calibration_review(result)
-        return {**result, 'calibration': calibration, 'review_window': review_window(result, calibration, limit)}
+        complete = {**result, 'calibration': calibration, 'review_window': review_window(result, calibration, limit),
+                    'coverage_audit': coverage_pair_review(result)}
+        if compact:
+            from src.report_delivery import selected_period_view
+            return selected_period_view(complete, detail_issue)
+        return complete
     except (ValueError, KeyError, OSError, TypeError) as exc:
         raise HTTPException(409, '事前研究试验的来源、票组或签署校验失败') from exc
 
@@ -192,13 +205,36 @@ def rank_coverage_overview():
         raise HTTPException(409, '排序覆盖数据无法生成，请检查开奖缓存') from exc
 
 
+@router.get('/pairwise-rank')
+def pairwise_rank_report():
+    if not PAIRWISE_REPORT.is_file():
+        return {'available': False}
+    try:
+        return {'available': True, **read_checked(PAIRWISE_REPORT)}
+    except (ValueError, KeyError, OSError) as exc:
+        raise HTTPException(409, '成对排序验证报告校验失败') from exc
+
+
+@router.get('/cover-rank')
+def cover_rank_report():
+    if not COVER_REPORT.is_file():
+        return {'available': False}
+    try:
+        return {'available': True, **read_checked(COVER_REPORT)}
+    except (ValueError, KeyError, OSError) as exc:
+        raise HTTPException(409, '全覆盖最小池排序验证报告校验失败') from exc
+
+
 @router.get('/rank-coverage/{issue}')
-def rank_coverage_issue(issue: str):
+def rank_coverage_issue(issue: str, minimum_target: int = 5, minimum_coverage: float = .5, pool_limit: int = 20):
     from src.rank_coverage import issue_view
     if not re.fullmatch(r'\d{7}', issue):
         raise HTTPException(404)
+    if minimum_target not in (5, 10, 15, 18, 20) or not 0 < minimum_coverage < 1 or not 1 <= pool_limit <= 80:
+        raise HTTPException(422, '覆盖目标须为5/10/15/18/20号，参考水平在0与1之间，号码池上限为1～80')
     try:
-        return issue_view(DATA_ROOT, issue)
+        return issue_view(DATA_ROOT, issue, minimum_target=minimum_target,
+                          minimum_coverage=minimum_coverage, pool_limit=pool_limit)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except (ValueError, OSError) as exc:

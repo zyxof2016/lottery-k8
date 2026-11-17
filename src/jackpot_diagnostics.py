@@ -80,7 +80,22 @@ def _period_row(period, plan):
         'duplicate_ticket_bets': summary['bets']-plan['distinct_tickets']}
 
 
-def deep_review(report):
+def _prize_components(summary, split, required):
+    if split is None:
+        if required and summary.get('prize_complete') is True:
+            raise ValueError('完整奖额缺少中0与正向命中拆分')
+        return None
+    if split.get('known') is not True:
+        if summary.get('prize_complete') is True:
+            raise ValueError('完整奖额缺少中0与正向命中拆分')
+        return None
+    zero, positive = split['zero_hit_prize'], split['awarded_positive_prize']
+    if summary.get('total_prize') is None or zero + positive != summary['total_prize']:
+        raise ValueError('累计奖金不能按中0返奖与正向命中奖金拆开')
+    return zero, positive, split['only_zero_hit_prize'] is True
+
+
+def deep_review(report, splits=None):
     periods = [{'issue': p['issue'], 'eligible': p['eligible'], 'status': p['status'],
                 'rows': [_period_row(p, r) for r in p['rows']]} for p in report['periods']]
     eligible = sorted((p for p in report['periods'] if p['eligible']), key=lambda p: p['issue'])
@@ -105,9 +120,13 @@ def deep_review(report):
                 if complete:
                     balance += s['net_profit']; peak = max(peak, balance)
                     drawdown = max(drawdown, peak-balance)
+                issue_splits = None if splits is None else splits.get(period['issue'], {})
+                components = _prize_components(s, None if issue_splits is None else issue_splits.get(key), splits is not None)
                 trace.append({'issue': period['issue'], 'source_sha256': period['source_sha256'],
                     'max_hits': row['max_hits'], 'top_bets': row['top_bets'],
                     'cost': s['cost'], 'total_prize': s['total_prize'], 'net_profit': s['net_profit'],
+                    'zero_hit_prize': None if components is None else components[0],
+                    'awarded_positive_prize': None if components is None else components[1],
                     'cumulative_net': balance if complete else None})
             probabilities = [r['uniform_top_probability'] for r in rows]
             same_probability = max(probabilities)-min(probabilities) < 1e-18
@@ -116,8 +135,13 @@ def deep_review(report):
                 'total_cost': sum(r['summary']['cost'] for r in rows),
                 'complete_prize_periods': sum(r['summary']['prize_complete'] is True for r in rows),
                 'total_prize': sum(r['summary']['total_prize'] for r in rows) if complete else None,
+                'zero_hit_prize': sum(item['zero_hit_prize'] for item in trace) if complete and splits is not None else None,
+                'awarded_positive_prize': sum(item['awarded_positive_prize'] for item in trace) if complete and splits is not None else None,
+                'only_zero_hit_periods': sum(item['zero_hit_prize'] > 0 and item['awarded_positive_prize'] == 0 for item in trace) if complete and splits is not None else None,
                 'net_profit': balance if complete else None, 'maximum_drawdown': drawdown if complete else None,
                 'break_even_periods': sum(r['summary']['break_even'] is True for r in rows),
+                'positive_break_even_periods': sum(item['awarded_positive_prize'] >= row['summary']['cost'] for item, row in zip(trace, rows)) if complete and splits is not None else None,
+                'consolation_break_even_periods': sum(row['summary']['break_even'] is True and item['awarded_positive_prize'] < row['summary']['cost'] for item, row in zip(trace, rows)) if complete and splits is not None else None,
                 'longest_known_loss_streak': longest, 'trace': trace,
                 'uniform_expected_head_periods': fsum(probabilities),
                 'uniform_zero_head_probability': exp(fsum(log1p(-p) for p in probabilities)) if same_probability else None})
@@ -128,5 +152,7 @@ def deep_review(report):
             'assumption': ASSUMPTION, 'rare_head_probability_source': 'original_exact_portfolio_probability'},
         'note': '只统计事前校验通过的共同已开奖期；待开奖和排除期不记亏损。'
                 '累计奖金、净额和回撤遇未确认奖额时保持未知。'
+                '选十中0的固定返奖与正向命中奖金分开累计；缺少拆分时不把未知金额当成0。'
+                '只因算进选十中0返奖才回到成本的期，不记成正向回本。'
                 '随机命中范围、近失和单期领先不用于挑选模型或种子。'}
     return {**payload, 'content_sha256': digest(payload)}

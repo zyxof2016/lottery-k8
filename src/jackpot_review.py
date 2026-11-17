@@ -5,6 +5,24 @@ from src.recommendations import review_tickets
 from src.research.audit import digest
 
 
+def prize_split(tickets):
+    """Separate 选十中0 consolation from prizes earned by actually hitting numbers."""
+    if any(t['hits'] is None or t['total_prize'] is None for t in tickets):
+        return {'known': False, 'zero_hit_tickets': None, 'zero_hit_prize': None,
+                'awarded_positive_tickets': None, 'awarded_positive_prize': None,
+                'only_zero_hit_prize': None}
+    zero = [t for t in tickets if t['hits'] == 0]
+    awarded = [t for t in tickets if t['hits'] > 0 and t['total_prize'] > 0]
+    zero_prize = sum(t['total_prize'] for t in zero)
+    awarded_prize = sum(t['total_prize'] for t in awarded)
+    total = sum(t['total_prize'] for t in tickets)
+    if zero_prize + awarded_prize != total:
+        raise ValueError('头奖奖金不能按中0返奖与正向命中奖金拆开')
+    return {'known': True, 'zero_hit_tickets': len(zero), 'zero_hit_prize': zero_prize,
+            'awarded_positive_tickets': len(awarded), 'awarded_positive_prize': awarded_prize,
+            'only_zero_hit_prize': total > 0 and awarded_prize == 0}
+
+
 def ticket_review(report, data):
     """Keep the original trial, its source locks and content digest unchanged."""
     draws = {r.issue: r for r in load_from_csv(data / 'kl8_history.csv')} if report['periods'] else {}
@@ -32,6 +50,7 @@ def ticket_review(report, data):
                 raise ValueError('头奖逐注命中与原记录不一致')
             rows.append({'key': plan['key'], 'tickets': tickets,
                 'best_ticket_indices': [] if draw is None else [t['index'] for t in tickets if t['hits'] == maximum],
+                'prize_split': prize_split(tickets),
                 'prize_basis': detail['prize_basis'],
                 'official_prizes_sha256': detail['official_prizes_sha256'],
                 'explanation_limit': detail['explanation_limit']})

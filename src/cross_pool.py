@@ -140,6 +140,16 @@ def actual_pool_review(strategies,fusion_ranking,seed,issue,draw_numbers=None):
     if draw is not None and (len(draw)!=20 or any(type(n) is not int or not 1<=n<=80 for n in draw)):
         raise ValueError('开奖号须为20个不同的有效号码')
     original=set(named['fusion_adaptive']);rows=[]
+    from src.rank_coverage import coverage
+    ranking_rows=[]
+    for method in METHODS:
+        order=list(orders[method])
+        item={'method':method,'ranking':order}
+        if draw is not None:
+            ranks,need=coverage(order,draw)
+            item['winning_ranks']=ranks
+            item['need']=need
+        ranking_rows.append(item)
     definitions=[(f'{method}:{k}',method,k,orders[method][:k]) for k in (20,30,40,50,60,70) for method in METHODS]
     definitions +=[(f'{family}:threshold:{fraction:g}',family,None,threshold_pool(groups[family],fraction))
                   for family in FAMILIES for fraction in FRACTIONS]
@@ -154,5 +164,5 @@ def actual_pool_review(strategies,fusion_ranking,seed,issue,draw_numbers=None):
             'dropped_original_winners':None if draw is None else sorted((original-selected)&draw),
             'uniform_expected_hits':len(selected)/4,'over_70_reference_only':len(selected)>70})
     return {'basis':'derived_from_actual_archived_pools','actual_recommendation':False,'source_pool_count':len(named),
-        'family_counts':{name:len(pools) for name,pools in groups.items()},'strategies':rows,
+        'family_counts':{name:len(pools) for name,pools in groups.items()},'strategies':rows,'rankings':ranking_rows,
         'note':'原号码池是实际冻结输入；此交叉规则为现在推导的诊断，不是当时已发布的组合，不纳入实际推荐成绩。只按所选集合计算，开奖标签不参与取号。'}

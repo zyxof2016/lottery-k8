@@ -94,6 +94,17 @@ class ProspectiveReviewTests(unittest.TestCase):
             self.assertEqual(expanded['review_window']['publication_periods'], 1)
             self.assertEqual(expanded['content_sha256'], report['content_sha256'])
             self.assertEqual(expanded['calibration'], report['calibration'])
+            compact = client.get('/api/recommendations/prospective-review?limit=120&compact=true&detail_issue=2020041').json()
+            self.assertEqual(compact['content_sha256'], expanded['content_sha256'])
+            self.assertEqual(compact['calibration'], expanded['calibration'])
+            self.assertEqual(compact['review_window'], expanded['review_window'])
+            self.assertEqual(compact['coverage_audit'], expanded['coverage_audit'])
+            self.assertEqual(expanded['coverage_audit']['prospective_content_sha256'], original['content_sha256'])
+            self.assertFalse(expanded['coverage_audit']['promotion_allowed'])
+            self.assertEqual(compact['periods'][0]['rows'], expanded['periods'][0]['rows'])
+            self.assertEqual(compact['delivery']['selected_issue'], '2020041')
+            self.assertNotIn('delivery', expanded)
+            self.assertEqual(client.get('/api/recommendations/prospective-review?compact=true&detail_issue=x').status_code, 422)
             for model in report['calibration']['summaries']:
                 self.assertEqual(model['mean_brier'], .1875)
                 self.assertEqual(model['periods'], 1)
@@ -102,6 +113,7 @@ class ProspectiveReviewTests(unittest.TestCase):
             payload['forecast']['models']['marginal_eb']['probabilities'][0] = .3
             path.unlink(); write_new(path, payload)
             self.assertEqual(client.get('/api/recommendations/prospective-review').status_code, 409)
+            self.assertEqual(client.get('/api/recommendations/prospective-review?compact=true').status_code, 409)
 
     def test_automation_check_time_does_not_change_trial_content_hash_or_block_review(self):
         self.models()

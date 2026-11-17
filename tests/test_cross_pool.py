@@ -98,6 +98,11 @@ class CrossPoolTests(unittest.TestCase):
         a=actual_pool_review(strategies,list(range(1,81)),886688,'2026274',range(1,21))
         b=actual_pool_review(strategies,list(range(1,81)),886688,'2026274',range(61,81))
         self.assertEqual([s['pool_numbers'] for s in a['strategies']],[s['pool_numbers'] for s in b['strategies']])
+        self.assertEqual([row['ranking'] for row in a['rankings']],[row['ranking'] for row in b['rankings']])
+        self.assertEqual([row['method'] for row in a['rankings']],list(METHODS))
+        self.assertTrue(all(set(row['ranking'])==set(range(1,81)) and len(row['ranking'])==80 for row in a['rankings']))
+        self.assertEqual(a['rankings'][0]['ranking'],list(range(1,81)))
+        self.assertNotEqual(a['rankings'][0]['winning_ranks'],b['rankings'][0]['winning_ranks'])
         self.assertFalse(a['actual_recommendation']);self.assertEqual(a['source_pool_count'],6)
         self.assertEqual(actual_pool_review({'one':review_tickets([[1,2,3]])},list(range(1,81)),1,'2026274'),None)
 
@@ -105,6 +110,8 @@ class CrossPoolTests(unittest.TestCase):
         strategies={name:review_tickets([sorted(set(ns))]) for name,ns in named_fixture().items()}
         result=actual_pool_review(strategies,list(range(1,81)),886688,'2026275')
         self.assertTrue(all(s['covered_winner_count'] is None and s['uncovered_winners'] is None for s in result['strategies']))
+        self.assertEqual(len(result['rankings']),len(METHODS))
+        self.assertTrue(all('winning_ranks' not in row and 'need' not in row for row in result['rankings']))
 
     def test_public_report_validates_digest_and_download_allowlist(self):
         with client_fixture() as (client,root,records),patch('src.web.review_api.DATA_ROOT',root):

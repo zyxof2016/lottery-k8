@@ -162,7 +162,14 @@ def generate_plan(req: GeneratePlanRequest) -> dict[str, Any]:
             "tickets": actual_tickets if req.mode == "single_multi" else actual_tickets[:20],
             "compound_numbers": plan.compound_numbers, "bankers": plan.bankers, "drags": plan.drags,
         }
-        probabilities = portfolio_probabilities(actual_tickets, req.pick_n, issue=target_issue)
+        if req.mode == "compound":
+            from src.compound_profile import profile
+            analysis = profile(plan.pick_n, len(plan.compound_numbers), target_issue)
+            plan_dict["compound_analysis"] = analysis
+            probabilities = {key: analysis[key] for key in
+                             ("top_prize", "any_prize", "expected_fixed_prize", "rules", "assumption")}
+        else:
+            probabilities = portfolio_probabilities(actual_tickets, req.pick_n, issue=target_issue)
         if req.mode in {"compound", "dantuo"}:
             p = plan.top_prize_prob
             probabilities["top_prize"] = {"value": p, "method": "exact_combinatorial", "bounds": [p, p]}
@@ -325,13 +332,8 @@ def run_custom_backtest(req: CustomBacktestRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="暂无历史数据")
 
     master_seed = get_master_seed(DEFAULT_CONFIG_PATH)
-    n_mode = (
-        NumberMode.FIXED
-        if req.number_mode == "fixed"
-        else NumberMode.PER_ISSUE
-    )
-
     try:
+        n_mode = NumberMode(req.number_mode)
         report = walk_forward_play(
             records=draws,
             pick_n=req.pick_n,
@@ -357,6 +359,10 @@ def run_custom_backtest(req: CustomBacktestRequest) -> dict[str, Any]:
                 "any_prize_rate": report.any_prize_rate,
                 "top_prize_periods": report.top_periods,
                 "max_single_hits": report.max_hits_best,
+                "first_issue": draws[0].issue,
+                "last_issue": draws[-1].issue,
+                "number_mode": n_mode.value,
+                "compound_review": report.compound_review,
             },
         }
     except Exception as e:

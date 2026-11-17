@@ -2,12 +2,21 @@
 window.ProspectiveReviewMixin = {
   data() {
     return {prospectiveReport: null, prospectiveError: '', prospectiveBusy: false,
-      prospectiveIssue: '', prospectiveSize: 20, prospectiveConsensusMode: 'all', prospectiveLimit: 120};
+      prospectiveIssue: '', prospectiveSize: 20, prospectiveConsensusMode: 'all', prospectiveLimit: 120,
+      prospectiveExportBusy: false, prospectiveExportError: ''};
   },
   computed: {
     prospectivePeriod() { return this.prospectiveReport?.periods.find(p => p.issue === this.prospectiveIssue); },
     prospectiveCalibration() { return this.prospectiveReport?.calibration || null; },
     prospectiveWindowScope() { return this.prospectiveReport?.review_window || null; },
+    prospectiveCoverage() { return this.prospectiveReport?.coverage_audit || null; },
+    prospectiveCoverageRows() {
+      return (this.prospectiveCoverage?.periods.find(p => p.issue === this.prospectiveIssue)?.rows || [])
+        .filter(r => r.size === this.prospectiveSize);
+    },
+    prospectiveCoverageSummaries() {
+      return (this.prospectiveCoverage?.summaries || []).filter(r => r.size === this.prospectiveSize);
+    },
     prospectiveCalibrationPeriod() {
       return this.prospectiveCalibration?.periods.find(p => p.issue === this.prospectiveIssue) || null;
     },
@@ -68,11 +77,14 @@ window.ProspectiveReviewMixin = {
       const limit = this.prospectiveLimit;
       this.prospectiveBusy = true; this.prospectiveError = '';
       try {
-        const report = await this.read('/api/recommendations/prospective-review?limit=' + limit);
+        const report = await this.read('/api/recommendations/prospective-review?limit=' + limit +
+          '&compact=true' + (this.prospectiveIssue ? '&detail_issue=' + encodeURIComponent(this.prospectiveIssue) : ''));
         if (request !== this._prospectiveRequest) return;
         this.prospectiveReport = report;
         const periods = this.prospectiveReport.periods;
-        if (!periods.some(p => p.issue === this.prospectiveIssue)) {
+        if (report.delivery?.mode === 'selected_period') {
+          this.prospectiveIssue = report.delivery.selected_issue || '';
+        } else if (!periods.some(p => p.issue === this.prospectiveIssue)) {
           this.prospectiveIssue = (periods.find(p => p.status === 'settled') || periods[0])?.issue || '';
         }
       } catch (e) {
@@ -88,11 +100,25 @@ window.ProspectiveReviewMixin = {
       this.persistPools();
       location.href = '/reviews?' + new URLSearchParams({issue: row.issue, archive: 'daily'}) + '#pool-intersection';
     },
-    downloadProspectiveReview() {
-      if (!this.prospectiveReport) return;
-      this.save(new Blob([JSON.stringify(this.prospectiveReport, null, 2)], {type: 'application/json'}),
-        'prospective-trials-' + (this.prospectiveReport.periods[0]?.issue || 'empty') +
-          '-window' + (this.prospectiveWindowScope?.requested_limit || this.prospectiveLimit) + '.json');
+    async downloadProspectiveReview() {
+      if (!this.prospectiveReport || this.prospectiveBusy || this.prospectiveExportBusy) return;
+      const snapshot = this.prospectiveReport;
+      const limit = this.prospectiveWindowScope?.requested_limit || this.prospectiveLimit;
+      this.prospectiveExportBusy = true; this.prospectiveExportError = '';
+      try {
+        const report = snapshot.delivery ? await this.read('/api/recommendations/prospective-review?limit=' + limit) : snapshot;
+        if (snapshot !== this.prospectiveReport || report.delivery ||
+            report.content_sha256 !== snapshot.content_sha256 ||
+            report.calibration?.content_sha256 !== snapshot.calibration?.content_sha256 ||
+            report.review_window?.content_sha256 !== snapshot.review_window?.content_sha256 ||
+            report.coverage_audit?.content_sha256 !== snapshot.coverage_audit?.content_sha256 ||
+            !report.periods.every(p => Array.isArray(p.rows))) {
+          throw Error('报告来源已变化或明细不完整，请刷新后重新导出。');
+        }
+        this.save(new Blob([JSON.stringify(report, null, 2)], {type: 'application/json'}),
+          'prospective-trials-' + (report.periods[0]?.issue || 'empty') + '-window' + limit + '.json');
+      } catch (e) { this.prospectiveExportError = e.message; }
+      finally { this.prospectiveExportBusy = false; }
     },
   },
 };

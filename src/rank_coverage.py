@@ -17,20 +17,22 @@ import numpy as np
 
 from src.fetcher import load_from_csv, next_issue
 from src.number_predictor import NumberPredictor, POLICY as NUMBER_POLICY
+from src.cover_rank import CoverRanker
 from src.rank_focus import RidgeRanker
+from src.pairwise_rank import PairwiseRanker
 from src.research.config import ResearchConfig
 from src.research.engine import rolling_forecasts
 from src.research.scoring import EXPERTS, seeded_rng
 from src.research.statistics import adjust_pvalues, block_bootstrap_means
 
-CACHE_VERSION = 1
+CACHE_VERSION = 3
 TARGETS = (10, 15, 18, 20)
 THRESHOLDS = (30, 40, 50, 60, 70)
 EXPERT_LABELS = dict(zip(EXPERTS, ('热号', '冷号', '遗漏', '跟随上期', '避开上期热号', '奇偶偏好', '分区轮动')))
 RESEARCH = ([f'single:{e}' for e in EXPERTS] + ['fusion_equal', 'fusion_adaptive', 'weight_perturbed']
             + [f'without:{e}' for e in EXPERTS])
 MODELS = tuple(NUMBER_POLICY['candidates'])
-ALGORITHMS = (*RESEARCH, *MODELS, 'ridge_rank', 'uniform')
+ALGORITHMS = (*RESEARCH, *MODELS, 'ridge_rank', 'pairwise_rank', 'cover_rank', 'uniform')
 # 救援与构票权衡变体只改变候选池和票组，排序与这些算法相同。
 SAME_RANKING = {'fusion_adaptive': ['rescue_all', 'rescue_random', 'tradeoff:0', 'tradeoff:1',
                                     *(f'rescue:{e}' for e in EXPERTS)]}
@@ -44,14 +46,20 @@ def label(name):
     return {'fusion_equal': '等权融合', 'fusion_adaptive': '自适应融合（线上主排序）',
             'weight_perturbed': '扰动权重融合', 'marginal_eb': '长期频率收缩',
             'pooled_logistic': '多窗口逻辑回归', 'transition_ridge': '相邻期条件模型',
-            'ridge_rank': '正则化岭回归排序', 'uniform': '均匀随机对照'}[name]
+            'ridge_rank': '正则化岭回归排序', 'pairwise_rank': '成对学习排序（研究候选）',
+            'cover_rank': '全覆盖最小池排序（研究候选）', 'uniform': '均匀随机对照'}[name]
 
 
-def rankings(records, config, future_issue=None):
+def rankings(records, config, future_issue=None, *, audit=None, cover_audit=None, minimum_audit=None):
     """逐期产出 (期号, 数据截止期, {算法: 80号排序})；每期排序只用此前开奖。"""
     by_issue = {r.issue: r for r in records}
     predictor = NumberPredictor(config.seed)
     ridge = RidgeRanker(config)
+    pairwise = PairwiseRanker(config)
+    cover = CoverRanker(config)
+    if minimum_audit is not None:
+        from src.minimum_pool import MinimumPoolRanker
+        minimum = MinimumPoolRanker(config, ALGORITHMS)
     cursor = 0
     for forecast in rolling_forecasts(records, config, future_issue=future_issue,
                                       emit_from=config.feature_window):
@@ -66,10 +74,25 @@ def rankings(records, config, future_issue=None):
             ranked.update({name: models[name]['ranking'] for name in MODELS})
             ranked['ridge_rank'] = ridge.predict(issue, scores, forecast['data_cutoff'],
                                                  refit=forecast['weight_refit'])['ranking']
+            candidate = pairwise.predict(issue, scores, forecast['data_cutoff'], refit=forecast['weight_refit'])
+            ranked['pairwise_rank'] = candidate['ranking']
+            if audit is not None:
+                audit(candidate)
+            covered = cover.predict(issue, scores, forecast['data_cutoff'], refit=forecast['weight_refit'])
+            ranked['cover_rank'] = covered['ranking']
+            if cover_audit is not None:
+                cover_audit(covered)
             ranked['uniform'] = (seeded_rng(config.seed, issue, 'rank_coverage_uniform').permutation(80) + 1).tolist()
+            if minimum_audit is not None:
+                minimum_audit(minimum.predict(issue, ranked, scores, forecast['data_cutoff'],
+                                             refit=forecast['weight_refit']))
             yield issue, forecast['data_cutoff'], ranked
+            if minimum_audit is not None and issue in by_issue:
+                minimum.observe(issue, ranked, scores, by_issue[issue].numbers)
         if issue in by_issue:
             ridge.observe(issue, scores, by_issue[issue].numbers)
+            pairwise.observe(issue, scores, by_issue[issue].numbers)
+            cover.observe(issue, scores, by_issue[issue].numbers)
 
 
 def coverage(ranking, draw):
@@ -166,6 +189,17 @@ def upcoming_issue(data, records):
     return frozen[0] if frozen else next_issue(records)
 
 
+def source_fingerprint():
+    root = Path(__file__).resolve().parents[1]
+    names = ('src/rank_coverage.py', 'src/minimum_pool.py', 'src/research/minimum_pool.py',
+             'src/pairwise_rank.py', 'src/cover_rank.py', 'src/rank_focus.py',
+             'src/number_predictor.py', 'src/research/engine.py', 'src/research/pipeline.py',
+             'src/research/scoring.py', 'src/research/config.py', 'src/research/statistics.py',
+             'src/native.py', 'liblottery_core.so')
+    return hashlib.sha256(b''.join(name.encode()+b'\0'+
+        ((root/name).read_bytes() if (root/name).is_file() else b'missing') for name in names)).hexdigest()
+
+
 def cached(data):
     """按开奖历史、待开奖期与配置缓存全部期的排序；任一变化时重算并清除旧缓存。"""
     history = data / 'kl8_history.csv'
@@ -173,17 +207,17 @@ def cached(data):
     raw = history.read_bytes()
     records = load_from_csv(history)
     upcoming = upcoming_issue(data, records)
-    key = hashlib.sha256(raw + json.dumps([CACHE_VERSION, upcoming, config.to_dict()], sort_keys=True).encode()).hexdigest()[:24]
+    algorithm_source = source_fingerprint()
+    key = hashlib.sha256(raw + json.dumps([CACHE_VERSION, algorithm_source, upcoming, config.to_dict()], sort_keys=True).encode()).hexdigest()[:24]
     root = data / 'rank_coverage'
     target = root / key
     if not (target / 'meta.json').exists():
+        from src.research.minimum_pool import collect, compare, required_prefixes
+        from src.minimum_pool import TARGETS as MINIMUM_TARGETS
         draws = {r.issue: r.numbers for r in records}
-        issues, cutoffs, matrix = [], [], []
-        for issue, cutoff, ranked in rankings(records, config, future_issue=upcoming):
-            issues.append(issue)
-            cutoffs.append(cutoff)
-            matrix.append([ranked[name] for name in ALGORITHMS])
-        matrix = np.asarray(matrix, dtype=np.uint8)
+        collected = collect(records, config, future_issue=upcoming)
+        issues, cutoffs = collected['issues'], collected['data_cutoffs']
+        matrix, candidate = collected['original'], collected['candidate']
         rows = []
         for i, issue in enumerate(issues):
             if issue in draws:
@@ -191,12 +225,22 @@ def cached(data):
                     rows.append({'issue': issue, 'algorithm': name,
                                  **{f'need{k}': v for k, v in coverage(matrix[i, j].tolist(), draws[issue])[1].items()}})
         report = summarize(rows, config)
+        minimum_report = compare(matrix, candidate, records, issues, list(ALGORITHMS), config)
+        original_needs, indices = required_prefixes(matrix, records, issues)
+        candidate_needs, _ = required_prefixes(candidate, records, issues)
+        needs = np.zeros((len(issues), len(ALGORITHMS), 2, len(MINIMUM_TARGETS)), dtype=np.uint8)
+        needs[indices, :, 0, :] = original_needs
+        needs[indices, :, 1, :] = candidate_needs
         root.mkdir(parents=True, exist_ok=True)
         temporary = Path(tempfile.mkdtemp(dir=root, prefix='.tmp-'))
         np.save(temporary / 'rankings.npy', matrix)
+        np.save(temporary / 'minimum-rankings.npy', candidate)
+        np.save(temporary / 'minimum-needs.npy', needs)
         (temporary / 'meta.json').write_text(json.dumps({
-            'version': CACHE_VERSION, 'history_sha256': hashlib.sha256(raw).hexdigest(), 'config': config.to_dict(),
-            'issues': issues, 'data_cutoffs': cutoffs, 'algorithms': list(ALGORITHMS), 'report': report},
+            'version': CACHE_VERSION, 'cache_key': key, 'algorithm_source_sha256': algorithm_source,
+            'history_sha256': hashlib.sha256(raw).hexdigest(), 'config': config.to_dict(),
+            'issues': issues, 'data_cutoffs': cutoffs, 'algorithms': list(ALGORITHMS), 'report': report,
+            'minimum_pool': minimum_report, 'minimum_training': collected['training_audit']},
             ensure_ascii=False), encoding='utf-8')
         try:
             os.rename(temporary, target)
@@ -214,14 +258,21 @@ def overview(data):
     settled = {r.issue for r in load_from_csv(data / 'kl8_history.csv')}
     return {'issues': [{'issue': i, 'settled': i in settled} for i in reversed(meta['issues'])],
             'algorithms': [{'name': n, 'label': label(n)} for n in meta['algorithms']],
-            'report': meta['report'], 'history_sha256': meta['history_sha256']}
+            'report': meta['report'], 'history_sha256': meta['history_sha256'],
+            'minimum_pool': meta['minimum_pool']}
 
 
-def issue_view(data, issue):
+def issue_view(data, issue, *, minimum_target=5, minimum_coverage=.5, pool_limit=20):
+    from src.minimum_pool import TARGETS as MINIMUM_TARGETS, calibrated_size, uniform_size
+    uniform_size(minimum_target, minimum_coverage)
     meta, matrix = cached(data)
     if issue not in meta['issues']:
         raise KeyError('该期没有可用的滚动排序')
     index = meta['issues'].index(issue)
+    cache = data / 'rank_coverage' / meta['cache_key']
+    candidates = np.load(cache / 'minimum-rankings.npy', mmap_mode='r')
+    needs = np.load(cache / 'minimum-needs.npy', mmap_mode='r')
+    column = MINIMUM_TARGETS.index(minimum_target)
     draw = next((r.numbers for r in load_from_csv(data / 'kl8_history.csv') if r.issue == issue), None)
     algorithms = []
     for j, name in enumerate(meta['algorithms']):
@@ -229,6 +280,22 @@ def issue_view(data, issue):
         item = {'name': name, 'label': label(name), 'ranking': ranking}
         if draw is not None:
             item['winning_ranks'], item['need'] = coverage(ranking, draw)
+        candidate = candidates[index, j].tolist()
+        pools = {}
+        for variant, order, slot in (('original', ranking, 0), ('candidate', candidate, 1)):
+            prior = [int(n) for n in needs[:index, j, slot, column] if n > 0]
+            calibrated = calibrated_size(prior, minimum_target, minimum_coverage, limit=pool_limit)
+            size = calibrated['size']
+            numbers = order[:size]
+            hits = None if draw is None else len(set(numbers) & draw)
+            pools[variant] = {**calibrated, 'numbers': numbers,
+                'calibration_cutoff': meta['issues'][index-1] if prior else None,
+                'hits': hits, 'covers_target': None if hits is None else hits >= minimum_target}
+        item['minimum_pool'] = {**pools, 'candidate_ranking': candidate,
+            'candidate_need': None if draw is None else coverage(candidate, draw)[1],
+            'training': meta['minimum_training'][index],
+            'gate': meta['minimum_pool']['algorithms'][name]['gate'],
+            'is_frozen': False, 'basis': 'causal_historical_reconstruction'}
         algorithms.append(item)
     frozen = {'available': False}
     archive = data / 'recommendations' / 'daily' / f'{issue}.json'
@@ -237,8 +304,12 @@ def issue_view(data, issue):
         payload = read_checked(archive)['payload']
         ranking = payload['forecast']['variants']['fusion_adaptive']['fusion_ranking']
         frozen = {'available': True, 'matches_recomputed': ranking == algorithms[ALGORITHMS.index('fusion_adaptive')]['ranking']}
+    from src.full_history_rank import observational_ranking
     return {'issue': issue, 'data_cutoff': meta['data_cutoffs'][index], 'status': 'settled' if draw else 'pending',
             'draw_numbers': sorted(draw) if draw else None, 'algorithms': algorithms, 'frozen_fusion': frozen,
+            'minimum_pool_settings': {'target': minimum_target, 'reference_coverage': minimum_coverage,
+                                      'pool_limit': pool_limit},
+            'observational': observational_ranking(data, issue),
             'same_ranking': SAME_RANKING, 'uniform_reference': meta['report']['uniform_reference']}
 
 

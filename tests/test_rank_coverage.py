@@ -59,6 +59,17 @@ class RankCoverageTests(unittest.TestCase):
             self.assertEqual(len(list((data / 'rank_coverage').iterdir())), 1)
             self.assertEqual(matrix.shape, (len(second['issues']), len(rc.ALGORITHMS), 80))
 
+    def test_algorithm_source_changes_invalidate_cached_rankings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory); save_to_csv(sample_history(60), data / 'kl8_history.csv')
+            (data / 'recommendations.json').write_text(json.dumps({'research': small_config().to_dict()}))
+            with patch('src.rank_coverage.source_fingerprint', return_value='source-a'):
+                first, _ = rc.cached(data)
+            with patch('src.rank_coverage.source_fingerprint', return_value='source-b'):
+                second, _ = rc.cached(data)
+            self.assertNotEqual(first['algorithm_source_sha256'], second['algorithm_source_sha256'])
+            self.assertEqual(len(list((data / 'rank_coverage').iterdir())), 1)
+
     def test_page_api_matches_frozen_fusion_and_lists_frozen_pools(self):
         with client_fixture() as (client, root, records), patch('src.web.review_api.DATA_ROOT', root):
             settings = {'research': small_config().to_dict(), 'efficiency_version': 4}

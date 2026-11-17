@@ -109,3 +109,39 @@ class JackpotDiagnosticsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             deep_review(self.report([p1, p2]))
         self.assertEqual(deep_review({'periods': []})['summaries'], [])
+
+    def test_cumulative_split_separates_zero_hit_consolation_and_rejects_a_gap(self):
+        periods = [self.period(issue, set(range(1, 21))) for issue in ('2026292', '2026293')]
+        bare = deep_review(self.report(periods))['summaries'][0]
+        self.assertIsNone(bare['zero_hit_prize'])
+        self.assertIsNone(bare['awarded_positive_prize'])
+        self.assertIsNone(bare['positive_break_even_periods'])
+        self.assertIsNone(bare['consolation_break_even_periods'])
+        splits = {}
+        for period, zero in zip(periods, (4., 0.)):
+            row = period['rows'][0]
+            prize = row['summary']['total_prize']
+            splits[period['issue']] = {row['key']: {
+                'known': True, 'zero_hit_prize': zero, 'awarded_positive_prize': prize - zero,
+                'only_zero_hit_prize': prize > 0 and prize == zero}}
+        summary = deep_review(self.report(periods), splits)['summaries'][0]
+        self.assertEqual(summary['zero_hit_prize'], 4.)
+        self.assertEqual(summary['awarded_positive_prize'], summary['total_prize'] - 4.)
+        self.assertEqual(summary['only_zero_hit_periods'], int(periods[0]['rows'][0]['summary']['total_prize'] == 4.))
+        splits['2026293'][periods[1]['rows'][0]['key']]['awarded_positive_prize'] += 1
+        with self.assertRaises(ValueError):
+            deep_review(self.report(periods), splits)
+
+    def test_break_even_funded_only_by_zero_hit_consolation_is_not_a_positive_recovery(self):
+        periods = [self.period(issue, set(range(1, 21))) for issue in ('2026292', '2026293', '2026294')]
+        splits = {}
+        for period, prize, zero in zip(periods, (80., 22., 3.), (4., 22., 2.)):
+            period['rows'][0]['summary'].update(total_prize=prize, net_profit=prize-22, prize_complete=True,
+                                                break_even=prize >= 22, profitable=prize > 22)
+            splits[period['issue']] = {period['rows'][0]['key']: {
+                'known': True, 'zero_hit_prize': zero, 'awarded_positive_prize': prize-zero,
+                'only_zero_hit_prize': prize == zero}}
+        summary = deep_review(self.report(periods), splits)['summaries'][0]
+        self.assertEqual(summary['break_even_periods'], 2)
+        self.assertEqual(summary['positive_break_even_periods'], 1)
+        self.assertEqual(summary['consolation_break_even_periods'], 1)

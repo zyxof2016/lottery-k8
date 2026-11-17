@@ -66,6 +66,34 @@ test('deep diagnostics follow the selected issue and plan while aggregate result
  s.jackpotPlanKey='full:fusion';assert.equal(s.jackpotDeepPlan.gap.pool_shortfall,7);
  assert.equal(s.jackpotDeepSummary.net_profit,-44);assert.equal(s.jackpotDeepSummary.periods,2);
 });
+test('hit band and zero-hit prize stay attached to the selected issue and candidate',()=>{
+ const {s}=state();
+ const html=fs.readFileSync('src/web/static/trials.html','utf8');
+ assert.match(html,/本期基础奖金 \/ 净额/);
+ assert.match(html,/全部来自选十中0返奖/);
+ assert.match(html,/另含选十中0返奖/);
+ assert.match(html,/累计投入 \/ 正向命中奖金 \/ 中0返奖/);
+ assert.match(html,/正向回本 \/ 靠中0才回本/);
+ s.jackpotTrialIssue='2026296';
+ s.jackpotPlanKey='jackpot_balanced_11';
+ s.jackpotTrialReport={periods:[{issue:'2026296',rows:[
+   {key:'jackpot_balanced_11',max_hits:7},{key:'full:uniform',max_hits:0}]}],
+  deep_review:{periods:[{issue:'2026296',rows:[
+   {key:'jackpot_balanced_11',max_hits_reference:{central95_max_hits_range:[4,6]}},
+   {key:'full:uniform',max_hits_reference:{central95_max_hits_range:[0,4]}}]}]},
+  ticket_review:{periods:[{issue:'2026296',rows:[
+   {key:'jackpot_balanced_11',prize_split:{known:true,only_zero_hit_prize:false,zero_hit_prize:4,zero_hit_tickets:2,awarded_positive_prize:80,awarded_positive_tickets:1}},
+   {key:'full:uniform',prize_split:{known:true,only_zero_hit_prize:true,zero_hit_prize:22,zero_hit_tickets:11,awarded_positive_prize:0,awarded_positive_tickets:0}}]}]}};
+ assert.equal(s.jackpotRowBand(s.jackpotTrialPeriod.rows[0]),'高于常见范围');
+ assert.equal(s.jackpotRowBand(s.jackpotTrialPeriod.rows[1]),'落在常见范围');
+ assert.equal(s.jackpotPrizeSplit('jackpot_balanced_11').zero_hit_prize,4);
+ assert.equal(s.jackpotPrizeSplit('full:uniform').only_zero_hit_prize,true);
+ s.jackpotTrialIssue='2026302';
+ s.jackpotTrialReport.periods.push({issue:'2026302',rows:[{key:'jackpot_balanced_11',max_hits:null}]});
+ s.jackpotTrialReport.deep_review.periods.push({issue:'2026302',rows:[{key:'jackpot_balanced_11',max_hits_reference:{central95_max_hits_range:[4,6]}}]});
+ assert.equal(s.jackpotRowBand(s.jackpotSelectedPlan),'');
+ assert.equal(s.jackpotPrizeSplit('jackpot_balanced_11'),null);
+});
 test('historical optimization waits for its tab so the single calculation worker stays available for generation',async()=>{
  let options;const calls=[];
  const context=vm.createContext({console,setTimeout:()=>{},navigator:{},
