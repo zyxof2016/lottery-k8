@@ -48,7 +48,8 @@ class LiveReviewTests(unittest.TestCase):
         self.freeze(); report = self.ledger(7)
         self.assertEqual((report['eligible_periods'], report['pending_periods'], report['missing_periods']), (0,1,6))
         self.assertEqual(report['strategies'], [])
-        self.assertTrue(all(s['covered_winner_count'] is None for s in report['rows'][0]['strategies'].values()))
+        self.assertTrue(all(s['covered_winner_count'] is None and s['zero_hit_prize'] is None
+                            for s in report['rows'][0]['strategies'].values()))
         self.assertTrue(all(v is None for v in report['rows'][0]['original_fusion_loss'].values()))
         self.assertFalse(report['default_replacement_allowed']); self.assertIsNone(report['inference'])
 
@@ -69,6 +70,12 @@ class LiveReviewTests(unittest.TestCase):
         compact = next(p for p in report['comparisons'] if p['name'] == 'compact_minus_original')
         self.assertTrue(compact['preserves_original_union_all']); self.assertEqual(compact['mean_hit_delta'], 0)
         self.assertLess(compact['total_cost_delta'], 0)
+        for row in report['rows']:
+            if not row['eligible_for_aggregate']:
+                continue
+            for item in row['strategies'].values():
+                if item['prize_complete']:
+                    self.assertEqual(item['zero_hit_prize'] + item['awarded_positive_prize'], item['total_prize'])
 
     def test_unsigned_late_or_known_outcome_excluded_but_visible(self):
         path = self.freeze(); self.settle()
@@ -131,6 +138,15 @@ class LiveReviewTests(unittest.TestCase):
                         {**common,'prize_complete':False,'total_prize':None}])
         self.assertEqual(r['total_cost'],16); self.assertEqual(r['prize_complete_periods'],1)
         self.assertEqual(r['complete_net'],-5); self.assertIsNone(r['net_profit']); self.assertIsNone(r['total_prize'])
+        self.assertIsNone(r['total_zero_hit_prize']); self.assertIsNone(r['total_awarded_positive_prize'])
+        split = _aggregate([{**common,'prize_complete':True,'total_prize':5,'zero_hit_prize':2,
+                             'awarded_positive_prize':3,'only_zero_hit_prize':False},
+                            {**common,'prize_complete':True,'total_prize':2,'zero_hit_prize':2,
+                             'awarded_positive_prize':0,'only_zero_hit_prize':True}])
+        self.assertEqual((split['total_prize'], split['total_awarded_positive_prize'], split['total_zero_hit_prize'],
+                          split['only_zero_hit_periods']), (7, 3, 4, 1))
+        with self.assertRaises(ValueError):
+            _aggregate([{**common,'prize_complete':True,'total_prize':5,'zero_hit_prize':2,'awarded_positive_prize':2}])
         self.freeze(); a = self.ledger(); b = self.ledger()
         self.assertEqual(ledger_digest(a),ledger_digest(b))
         b['limit']=7; self.assertNotEqual(ledger_digest(a),ledger_digest(b))

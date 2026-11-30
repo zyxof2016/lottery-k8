@@ -73,6 +73,9 @@ test('hit band and zero-hit prize stay attached to the selected issue and candid
  assert.match(html,/全部来自选十中0返奖/);
  assert.match(html,/另含选十中0返奖/);
  assert.match(html,/累计投入 \/ 正向命中奖金 \/ 中0返奖/);
+ assert.match(html,/id="live-prize-split"/);
+ assert.match(html,/零命中返奖是整注未中号码时的规则返还/);
+ assert.match(html,/全部是零命中返奖/);
  assert.match(html,/正向回本 \/ 靠中0才回本/);
  s.jackpotTrialIssue='2026296';
  s.jackpotPlanKey='jackpot_balanced_11';

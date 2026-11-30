@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import re
 
 from src.fetcher import load_from_csv
+from src.jackpot_review import prize_split
 from src.prizes import load_official_prizes
 from src.recommendations import daily_plans, review_tickets
 from src.research.audit import aware_time, digest, history_digest, read_checked
@@ -59,12 +60,25 @@ def _metrics(summary):
     }
 
 
+def _prize_parts(complete):
+    """Split only when every complete row already separates the two prize sources."""
+    if not complete or any(row.get('zero_hit_prize') is None or row.get('awarded_positive_prize') is None
+                           for row in complete):
+        return None, None, None
+    zero = sum(row['zero_hit_prize'] for row in complete)
+    positive = sum(row['awarded_positive_prize'] for row in complete)
+    if zero + positive != sum(row['total_prize'] for row in complete):
+        raise ValueError('累计奖金不能按零命中返奖与命中号码获奖拆开')
+    return zero, positive, sum(row.get('only_zero_hit_prize') is True for row in complete)
+
+
 def _aggregate(rows):
     count = len(rows)
     complete = [row for row in rows if row['prize_complete']]
     cost = sum(row['cost'] for row in rows)
     winnings = sum(row['total_prize'] for row in complete)
     complete_cost = sum(row['cost'] for row in complete)
+    zero, positive, only_zero_periods = _prize_parts(complete)
     return {
         'periods': count,
         'mean_coverage': sum(row['coverage_count'] for row in rows) / count,
@@ -76,8 +90,13 @@ def _aggregate(rows):
         'prize_complete_periods': len(complete),
         'complete_cost': complete_cost,
         'complete_prize': winnings,
+        'complete_zero_hit_prize': zero,
+        'complete_awarded_positive_prize': positive,
         'complete_net': winnings - complete_cost,
         'total_prize': winnings if len(complete) == count else None,
+        'total_zero_hit_prize': zero if len(complete) == count else None,
+        'total_awarded_positive_prize': positive if len(complete) == count else None,
+        'only_zero_hit_periods': only_zero_periods if len(complete) == count else None,
         'net_profit': winnings - cost if len(complete) == count else None,
         'roi': (winnings - cost) / cost if len(complete) == count else None,
     }
@@ -146,9 +165,16 @@ def daily_ledger(data, limit=30):
             detail = review_tickets(plan['tickets'], draw.numbers if draw else None,
                                     issue=issue, official=official)
             summary = detail['summary']
+            split = prize_split(detail['tickets'])
+            if summary['prize_complete'] and (split['known'] is not True
+                    or split['zero_hit_prize'] + split['awarded_positive_prize'] != summary['total_prize']):
+                raise ValueError('完整奖额缺少零命中返奖与命中号码获奖拆分')
             if name in TIERS.values():tier_details[name]=detail
             if name in COMPOUND11:compound11_details[name]=detail
-            row['strategies'][name] = _metrics(summary)
+            row['strategies'][name] = _metrics(summary) | {
+                'zero_hit_prize': split['zero_hit_prize'],
+                'awarded_positive_prize': split['awarded_positive_prize'],
+                'only_zero_hit_prize': split['only_zero_hit_prize']}
             if eligible: aggregates[name].append((issue, row['strategies'][name]))
         compound11_rows.append(issued_row(row, compound11_details))
         row['budget_curve']=issued_budget_curve(tier_details,draw.numbers if draw else None)
@@ -206,7 +232,8 @@ def daily_ledger(data, limit=30):
         'note': '仅汇总有及时独立签署、历史前缀一致且未获知本期开奖结果的每日实际冻结档案；'
                 '待开奖、缺档和未验证档案不计入均值。各策略只用其真实存在的期数，配对只用共同期。'
                 '均匀期望为当期不同号码数÷4，不是额外模拟样本。当前窗口可反复查看，仅作描述性监测，'
-                '不出显著性结论，不按单期奖金或短期排名自动换默认模型；正式确认日程另行冻结。'}
+                '不出显著性结论，不按单期奖金或短期排名自动换默认模型；正式确认日程另行冻结。'
+                '基础奖金拆成命中号码获奖和零命中返奖；对不上原合计时拒绝这张表，不把未知金额当成0。'}
 
 
 def ledger_digest(report):

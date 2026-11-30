@@ -1,6 +1,6 @@
 # Rust 迁移与性能验证
 
-常驻 HTTP 服务使用 Rust / Axum，负责静态文件、账号登录、会话、CSRF、开奖读取、方案读取、盈亏汇总、任务状态、报告流式下载与号码漏斗。SQLite 表、CSV、Cookie、API 路径和 HTTPS 反向代理入口保持兼容。
+常驻 HTTP 服务使用 Rust / Axum，负责静态文件、写请求同源校验与限流、开奖读取、方案读取、盈亏汇总、任务状态、报告流式下载与号码漏斗。SQLite 方案库、CSV 与 HTTPS 反向代理入口继续沿用。
 
 专家评分、构票、批量结算、实际票组概率模拟和时间块 bootstrap 使用 Rust 计算内核，通过同步 C ABI 接入原有研究流程。NumPy 继续产生原来的随机数，以保留种子、同分排序、救援通道与统计输出。浮点 JSON 解析启用 `float_roundtrip`，避免号码证据的精度损失。
 
@@ -16,7 +16,7 @@ python main.py web --host 0.0.0.0 --port 8000
 docker compose up -d --build
 ```
 
-`LOTTERY_BIND` 默认 `0.0.0.0:8000`。认证及代理环境变量沿用原部署。Python 不再监听 HTTP，也不做认证：Rust 完成会话、CSRF、同源和限频检查后，才把计算请求经私有 stdin/stdout 桥交给 `src.web.bridge`；`LOTTERY_NATIVE=0` 可以关闭 Rust 内核，供对照验证使用。Docker 使用固定摘要的 Rust 1.94.1 构建镜像、提交的 Cargo.lock 和原 Python 哈希锁文件。
+`LOTTERY_BIND` 默认 `0.0.0.0:8000`。HTTPS 和代理环境变量沿用原部署。Rust 对写请求执行同源和限频检查，经私有 stdin/stdout 桥交给 `src.web.bridge`。`LOTTERY_NATIVE=0` 可以关闭 Rust 内核，供对照验证使用。Docker 使用固定摘要的 Rust 1.94.1 构建镜像、提交的 Cargo.lock 和原 Python 哈希锁文件。
 
 ## 验证与复现
 
