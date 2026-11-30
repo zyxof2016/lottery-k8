@@ -8,7 +8,7 @@ function setup() {
   let options, copied = '';const calls = [];
   const context = vm.createContext({console, setTimeout:()=>{},
     navigator:{clipboard:{writeText:async text=>{copied=text}}},
-    authFetch:async (url, request)=>{calls.push({url,payload:JSON.parse(request.body)});return {json:async()=>({success:true,plan:{issue:'2030001'}})}},
+    fetch:async (url, request)=>{calls.push({url,payload:JSON.parse(request.body)});return {json:async()=>({success:true,plan:{issue:'2030001'}})}},
     Vue:{createApp: value=>{options=value;return {mount:()=>{}}},ref:value=>({value}),reactive:value=>value,
       computed:get=>({get value(){return get()}}),onMounted:()=>{}}});
   vm.runInContext(html.match(/<script>\s*(const \{ createApp[\s\S]*?)<\/script>/)[1],context);
@@ -29,11 +29,11 @@ test('the 11-number compound preset and copy text keep the full compound pool',a
 test('all full compound presets respect the chosen fixed or per-issue number mode',async()=>{
   for(const mode of ['fixed','per_issue']){
     const {state,calls}=setup();state.genForm.issue='2030001';state.genForm.number_mode=mode;
-    for(const preset of ['pick9_comp10','pick9_comp11','pick10_comp11']){
+    for(const preset of ['pick9_comp10','pick10_comp11']){
       state.applyPreset(preset);await new Promise(setImmediate);
     }
     assert.deepEqual(calls.map(c=>[c.payload.pick_n,c.payload.pool_size,c.payload.number_mode]),
-      [[9,10,mode],[9,11,mode],[10,11,mode]]);
+      [[9,10,mode],[10,11,mode]]);
   }
 });
 

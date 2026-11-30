@@ -4,13 +4,14 @@ const html=fs.readFileSync('src/web/static/pools.html','utf8');
 
 function state(fetchImpl){
   let options;
-  const context=vm.createContext({console,URLSearchParams,location:{search:''},history:{replaceState:()=>{}},
+  const context=vm.createContext({console,URLSearchParams,location:{search:'',hash:''},history:{replaceState:()=>{}},
     fetch:fetchImpl,setTimeout:fn=>fn(),
     Vue:{createApp:value=>{options=value;return {mount:()=>{}}}}});
   vm.runInContext(html.match(/<script>\s*(Vue\.createApp[\s\S]*?)<\/script>/)[1],context);
   const s=options.data();
   for(const [key,fn] of Object.entries(options.methods))s[key]=fn.bind(s);
   for(const [key,fn] of Object.entries(options.computed))Object.defineProperty(s,key,{get:()=>fn.call(s)});
+  s.mount=options.mounted.bind(s);
   return s;
 }
 const order=Array.from({length:80},(_,i)=>i+1);
@@ -35,7 +36,7 @@ test('candidate selection uses the actual candidate rank without modifying the p
 });
 
 test('requests carry the exact target and reference level and reject stale candidate responses',async()=>{
-  const s=state(),pending=[];s.issue='2030001';s.minimumTarget=18;s.minimumCoverage=.5;
+  const s=state(),pending=[];s.panel='rank';s.overview.report={};s.issue='2030001';s.minimumTarget=18;s.minimumCoverage=.5;
   s.read=url=>new Promise(resolve=>pending.push({url,resolve}));s.loadPools=()=>{};
   const first=s.load();s.minimumTarget=15;s.minimumCoverage=.9;const second=s.load();
   assert.match(pending[0].url,/minimum_target=18&minimum_coverage=0.5/);
@@ -47,9 +48,43 @@ test('requests carry the exact target and reference level and reject stale candi
 });
 
 test('a failed request clears the previous period rather than showing its pool under new settings',async()=>{
-  const s=state();s.view=view();s.issue='2030002';s.loadPools=()=>{};
+  const s=state();s.panel='rank';s.overview.report={};s.view=view();s.issue='2030002';
   s.read=async()=>{throw Error('无法读取候选')};await s.load();
   assert.equal(s.view,null);assert.match(s.error,/无法读取候选/);assert.equal(s.busy,false);
+});
+
+test('default loads the latest actual archive and 20-ball pool without waiting on ranking computation',async()=>{
+  const s=state(),calls=[];
+  s.read=async url=>{
+    calls.push(url);
+    if(url==='/api/recommendations/issues')return {issues:[
+      {issue:'2030002',status:'pending',missing_auto_archive:true},
+      {issue:'2030001',status:'settled',missing_auto_archive:false}]};
+    if(url.endsWith('/frozen-pools/2030001'))return {issue:'2030001',archive_id:'daily',draw_numbers:order.slice(0,20),
+      primary_recommendation:{strategy:'efficiency:model:4'},strategies:[
+        {name:'small',unique_numbers:[1,2,3]},
+        {name:'efficiency:model:2',unique_numbers:order.slice(0,20)},
+        {name:'efficiency:model:4',unique_numbers:order.slice(0,40)}]};
+    if(url==='/api/recommendations/rank-coverage')return {issues:[],report:{}};
+    if(url.startsWith('/api/recommendations/rank-coverage/2030001?'))return view();
+    throw Error(url);
+  };
+  await s.mount();
+  assert.deepEqual(calls,['/api/recommendations/issues','/api/recommendations/frozen-pools/2030001']);
+  assert.equal(s.panel,'pools');assert.equal(s.openedPool.name,'efficiency:model:2');
+  s.selectPool(s.primaryPool.name);assert.equal(s.openedPool.unique_numbers.length,40);
+  await s.selectPanel('rank');assert.equal(s.view.issue,'2030001');
+  assert.equal(calls.length,4);
+  assert.match(calls[3],/include_observational=false/);
+});
+
+test('missing or delayed archive data cannot carry a previous period pool into the current issue',async()=>{
+  const s=state(),pending=[];
+  s.read=url=>new Promise(resolve=>pending.push(resolve));
+  s.issue='2030001';const old=s.load();s.issue='2030002';const latest=s.load();
+  pending[1]({issue:'2030002',missing:true});await latest;
+  pending[0]({issue:'2030001',archive_id:'daily',strategies:[{name:'old',unique_numbers:[1]}]});await old;
+  assert.equal(s.archive,null);assert.equal(s.openedPool,null);assert.match(s.poolsMessage,/没有每日冻结档案/);
 });
 
 test('legacy responses preserve original ordering when no minimum-pool candidate exists',()=>{

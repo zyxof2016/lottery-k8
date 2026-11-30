@@ -1,6 +1,6 @@
 """Computation routes reached only through the Rust server's private bridge (src.web.bridge).
 
-The Rust server owns pages, static files, authentication, CSRF, request limits and
+The Rust server owns pages, static files, request origin checks, request limits and
 all read-only queries; nothing here opens a listener.
 """
 

@@ -29,6 +29,9 @@ class PlayBacktestResult:
     avg_max_hits: float
     net_fixed: float
     compound_review: dict | None = None
+    recommendation_review: dict | None = None
+    first_issue: str | None = None
+    last_issue: str | None = None
 
 
 def walk_forward_play(
@@ -41,6 +44,7 @@ def walk_forward_play(
     pool_size: int | None = None,
     banker_count: int | None = None,
     drag_count: int | None = None,
+    selection_method: str = 'legacy',
 ) -> PlayBacktestResult:
     top_periods = 0
     any_prize = 0
@@ -53,8 +57,31 @@ def walk_forward_play(
     params = ""
     theory = 0.0
     compound_rows = []
+    recommendation_rows = []
+    baseline_rows = []
+    forecasts = None
+    fallbacks = 0
+    evaluated = records
+    if selection_method == 'prize_pool_v1':
+        from src.prize_pool import prize_threshold, rolling_prize_forecasts
+        from src.research.config import ResearchConfig
+        config = ResearchConfig(seed=master_seed)
+        size = pool_size if mode == PlayMode.COMPOUND and pool_size is not None else pick_n+1
+        if mode == PlayMode.SINGLE_MULTI and pick_n == 10 and bet_count == 1:
+            size = 10
+        elif mode != PlayMode.COMPOUND:
+            raise ValueError('按玩法研究回测须为完整复式或选十10码单式')
+        if number_mode != NumberMode.PER_ISSUE:
+            raise ValueError('按玩法研究回测须选择按期换号')
+        prize_threshold(pick_n, size)
+        if len(records) <= config.warmup:
+            raise ValueError(f'按玩法研究回测需要超过{config.warmup}期历史，前{config.warmup}期仅供预热')
+        evaluated = records[config.warmup:]
+        forecasts = iter(rolling_prize_forecasts(records, config, games=((pick_n, size),)))
+    elif selection_method != 'legacy':
+        raise ValueError('未知的推荐取号方法')
 
-    for record in records:
+    for record in evaluated:
         plan = generate_plan(
             pick_n=pick_n,
             mode=mode,
@@ -66,6 +93,17 @@ def walk_forward_play(
             banker_count=banker_count,
             drag_count=drag_count,
         )
+        if forecasts is not None:
+            from src.prize_pool import apply_prize_pool
+            from src.compound_profile import outcome
+            original_pool = {n for ticket in plan.expanded_tickets() for n in ticket}
+            baseline_rows.append(outcome(pick_n, size, len(original_pool & record.numbers), record.issue))
+            forecast = next(forecasts)
+            if forecast['issue'] != record.issue:
+                raise ValueError('推荐回测的期号错位')
+            candidate = forecast['games'][f'{pick_n}:{size}']
+            apply_prize_pool(plan, records, forecast=candidate)
+            fallbacks += int(candidate['fallback'])
         if mode == PlayMode.COMPOUND:
             from src.compound_profile import outcome
             hits = len(set(plan.compound_numbers) & record.numbers)
@@ -75,6 +113,10 @@ def walk_forward_play(
                       'hit_top': row['top_prize'], 'hit_any': row['any_prize']}
         else:
             result = settle_tickets(pick_n, record.numbers, plan.expanded_tickets(), issue=record.issue)
+        if forecasts is not None:
+            from src.compound_profile import outcome
+            pool = {n for ticket in plan.expanded_tickets() for n in ticket}
+            recommendation_rows.append(outcome(pick_n, size, len(pool & record.numbers), record.issue))
 
         cost_per = plan.cost
         bets = plan.bet_count
@@ -96,18 +138,33 @@ def walk_forward_play(
         elif result["hit_any"]:
             any_prize += 1
 
-    n = len(records)
+    n = len(evaluated)
     total_cost = cost_per * n
     compound_review = None
     if compound_rows:
         from src.compound_profile import profile, summarize_outcomes
-        issues = [r.issue for r in records]
+        issues = [r.issue for r in evaluated]
         compound_review = {
             'full': summarize_outcomes(compound_rows, issues, cost_per),
             'recent120': summarize_outcomes(compound_rows[-120:], issues[-120:], cost_per),
             'theoretical': profile(pick_n, len(plan.compound_numbers), issues[-1]),
             'number_mode': number_mode.value,
             'scope': 'descriptive_historical_replay_not_actual_published_results'}
+    recommendation_review = None
+    if recommendation_rows:
+        from src.compound_profile import summarize_outcomes
+        issues = [r.issue for r in evaluated]
+        recommendation_review = {
+            'selection_method': selection_method, 'warmup_periods': len(records)-n,
+            'fallback_periods': fallbacks,
+            'full': summarize_outcomes(recommendation_rows, issues, cost_per),
+            'recent120': summarize_outcomes(recommendation_rows[-120:], issues[-120:], cost_per),
+            'baseline': {
+                'selection_method': 'legacy', 'number_mode': number_mode.value,
+                'full': summarize_outcomes(baseline_rows, issues, cost_per),
+                'recent120': summarize_outcomes(baseline_rows[-120:], issues[-120:], cost_per)},
+            'default_replacement_allowed': False,
+            'scope': 'causal_exploratory_replay_not_actual_published_results'}
     return PlayBacktestResult(
         pick_n=pick_n,
         mode=mode.value,
@@ -127,4 +184,7 @@ def walk_forward_play(
         avg_max_hits=max_hits_sum / n if n else 0.0,
         net_fixed=total_fixed - total_cost,
         compound_review=compound_review,
+        recommendation_review=recommendation_review,
+        first_issue=evaluated[0].issue if evaluated else None,
+        last_issue=evaluated[-1].issue if evaluated else None,
     )

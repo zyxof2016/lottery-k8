@@ -226,7 +226,8 @@ def cover_rank_report():
 
 
 @router.get('/rank-coverage/{issue}')
-def rank_coverage_issue(issue: str, minimum_target: int = 5, minimum_coverage: float = .5, pool_limit: int = 20):
+def rank_coverage_issue(issue: str, minimum_target: int = 5, minimum_coverage: float = .5,
+                        pool_limit: int = 20, include_observational: bool = True):
     from src.rank_coverage import issue_view
     if not re.fullmatch(r'\d{7}', issue):
         raise HTTPException(404)
@@ -234,7 +235,8 @@ def rank_coverage_issue(issue: str, minimum_target: int = 5, minimum_coverage: f
         raise HTTPException(422, '覆盖目标须为5/10/15/18/20号，参考水平在0与1之间，号码池上限为1～80')
     try:
         return issue_view(DATA_ROOT, issue, minimum_target=minimum_target,
-                          minimum_coverage=minimum_coverage, pool_limit=pool_limit)
+                          minimum_coverage=minimum_coverage, pool_limit=pool_limit,
+                          include_observational=include_observational)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except (ValueError, OSError) as exc:
@@ -244,6 +246,17 @@ def rank_coverage_issue(issue: str, minimum_target: int = 5, minimum_coverage: f
 @router.get("/issues")
 def issues(limit: int = Query(120, ge=1, le=1000)):
     return issue_index(DATA_ROOT, limit)
+
+
+@router.get('/frozen-pools/{issue}')
+def frozen_pools(issue: str):
+    from src.recommendations import frozen_pool_catalog
+    if not re.fullmatch(r'\d{7}', issue):
+        raise HTTPException(404)
+    try:
+        return frozen_pool_catalog(DATA_ROOT, issue)
+    except (ValueError, KeyError, OSError) as exc:
+        raise HTTPException(409, '冻结号码池或开奖来源校验失败') from exc
 
 
 @router.get("/issues/{issue}")

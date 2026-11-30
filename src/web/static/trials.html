@@ -8,22 +8,46 @@
 <script src="/static/pool_intersection.js?v=20261031-catalog"></script>
 <script src="/static/live_review.js?v=20261112-prize"></script>
 <script src="/static/prospective_review.js?v=20261110-pairs"></script>
+<link rel="stylesheet" href="/static/app-shell.css?v=20261130">
 </head>
-<body><main id="app" v-cloak>
-<nav class="page-nav" aria-label="页面导航"><a href="/">首页</a><a href="/pools">号码池与排序</a><a href="/reviews">单期复盘</a><a href="/trials" class="current" aria-current="page">持续跟踪</a><a href="/research">研究结论</a></nav>
-<h1>持续跟踪 · 实际冻结与事前试验</h1>
-<p class="muted">只统计开奖前实际冻结并通过签署校验的记录，缺档不补造、不计0分，也不按单期成绩换方案。单期号码与逐注对奖见<a href="/reviews">单期复盘</a>。</p>
-<nav class="task-nav" aria-label="跟踪项目"><a href="#live-review">实际冻结复盘</a><a href="#compound11-live">11号回本</a><a href="#jackpot-trial">选十头奖</a><a href="#pool11-trial">11号候选</a><a href="#prospective-review">研究候选</a></nav>
+<body class="app-page"><header class="app-shell"><nav aria-label="常用功能">
+<a href="/" class="app-brand">快乐8</a>
+<a href="/pools">冻结号码</a>
+<a href="/">生成方案</a>
+<a href="/?tab=records">方案库</a>
+<a href="/reviews">对奖</a>
+<details class="app-more"><summary>更多</summary><div class="app-more-menu">
+<a href="/?tab=draws">开奖历史</a>
+<a href="/trials#live-review" aria-current="page">实际成绩</a>
+<a href="/research">研究档案</a>
+<a href="/?tab=settings">设置</a>
+</div></details>
+</nav></header>
+<main id="app" v-cloak>
+
+<h1 class="app-section-title">实际成绩</h1>
 <p v-if="reviewNotice" class="notice action-notice" role="status">{{reviewNotice}} <a href="/reviews#pool-intersection">打开号码池交集</a></p>
 <section class="card" id="live-review" aria-labelledby="live-review-title">
-<h2 id="live-review-title">实际冻结持续复盘 · 不按单期成绩换方案</h2>
-<div class="row"><label>最近期数<select id="live-limit" v-model.number="liveLimit" @change="loadLiveReview" :disabled="liveBusy"><option :value="7">7期</option><option :value="30">30期</option><option :value="60">60期</option><option :value="120">120期</option></select></label><label v-if="liveReport?.strategies.length">跟踪方案<select id="live-strategy" v-model="liveStrategy"><option v-for="s in liveReport.strategies" :value="s.name">{{strategyName(s.name)}} · {{s.periods}}期</option></select></label><button @click="loadLiveReview" :disabled="liveBusy">{{liveBusy?'汇总中…':'刷新实际成绩'}}</button><button @click="downloadLiveReview" :disabled="!liveReport||liveBusy">导出汇总与来源</button></div>
+<h2 id="live-review-title">冻结方案成绩</h2>
+<div class="row compact-fields"><label>最近期数<select id="live-limit" v-model.number="liveLimit" @change="loadLiveReview" :disabled="liveBusy"><option :value="7">7期</option><option :value="30">30期</option><option :value="60">60期</option><option :value="120">120期</option></select></label><label v-if="liveReport?.strategies.length">跟踪方案<select id="live-strategy" v-model="liveStrategy"><option v-for="s in liveReport.strategies" :value="s.name">{{strategyName(s.name)}} · {{s.periods}}期</option></select></label><button @click="loadLiveReview" :disabled="liveBusy">{{liveBusy?'汇总中…':'刷新实际成绩'}}</button><button @click="downloadLiveReview" :disabled="!liveReport||liveBusy">导出汇总与来源</button></div>
 <p v-if="liveError" class="error" role="alert">{{liveError}}</p>
 <template v-if="liveReport">
 <p id="live-window">窗口 {{liveReport.window_first_issue}}～{{liveReport.window_last_issue}}：通过签署及输入校验的已开奖档案 <strong>{{liveReport.eligible_periods}}</strong> 期，待开奖 {{liveReport.pending_periods}} 期，缺少每日档案 {{liveReport.missing_periods}} 期，未通过纳入条件的已开奖档案 {{liveReport.excluded_settled_periods}} 期。</p>
+<div v-if="liveSelectedStats" class="metrics" id="live-metrics">
+<div class="metric">本方案实际样本<strong>{{liveSelectedStats.periods}}期</strong></div><div class="metric">平均覆盖开奖号<strong>{{dec(liveSelectedStats.mean_hits)}} / 20</strong></div><div class="metric">同号数均匀期望<strong>{{dec(liveSelectedStats.mean_uniform_expected_hits)}}</strong></div><div class="metric">每期平均重复位置<strong>{{dec(liveSelectedStats.mean_repeated_positions)}}</strong></div><div class="metric">累计成本<strong>{{money(liveSelectedStats.total_cost)}}</strong></div><div class="metric">累计基础奖金 / 净额<strong>{{money(liveSelectedStats.total_prize)}} / {{money(liveSelectedStats.net_profit)}}</strong></div>
+</div>
+<p v-if="liveSelectedStats&&liveSelectedStats.prize_complete_periods!==liveSelectedStats.periods" class="notice">奖金仅有{{liveSelectedStats.prize_complete_periods}}期完整；不将待确认浮动奖额按0元计算，累计奖金及净额暂不展示。</p>
 <p class="notice">{{liveReport.note}}</p>
-<section v-if="liveReport.compound11_monitor" id="compound11-live">
-<h3>11号选10 · 实际覆盖与回本跟踪</h3>
+<details v-if="liveReport.frozen_number_monitor" id="frozen-number-monitor">
+<summary>门槛调整研究 · 同大小命中对照</summary>
+<p>共同已开奖且通过校验 {{liveReport.frozen_number_monitor.eligible_periods}} 期，其中完成训练 {{liveReport.frozen_number_monitor.fitted_periods}} 期。</p>
+<div class="scroll" tabindex="0" role="region" aria-label="冻结号码同大小命中汇总"><table><thead><tr><th>号码池</th><th>原融合平均命中</th><th>候选平均命中</th><th>平均命中差</th></tr></thead><tbody>
+<tr v-for="row in liveReport.frozen_number_monitor.sizes" :key="row.size"><td>前{{row.size}}球</td><td>{{dec(row.original_hits,3)}}</td><td>{{dec(row.candidate_hits,3)}}</td><td>{{dec(row.hit_delta,3)}}</td></tr>
+</tbody></table></div>
+<p class="muted">逐期来源 <a v-for="row in liveReport.frozen_number_monitor.rows" :key="row.issue" :href="'/pools?issue='+row.issue+'#frozen-number-comparison'">{{row.issue}}{{row.status==='pending'?'（待开奖）':row.eligible?'':'（未纳入）'}}　</a></p>
+</details>
+<details v-if="liveReport.compound11_monitor" id="compound11-live">
+<summary>11号选10 · 回本组票档案</summary>
 <p>{{liveReport.compound11_monitor.note}}</p>
 <p>完整复式已开奖 {{liveReport.compound11_monitor.baseline.periods}} 期；回本组票已开奖 {{liveReport.compound11_monitor.return_allocation.periods}} 期、待开奖 {{liveReport.compound11_monitor.return_allocation.pending_periods}} 期。同池同22元的有效共同期 {{liveReport.compound11_monitor.paired.periods}} 期。</p>
 <p v-if="!liveReport.compound11_monitor.paired.periods" class="notice">尚无可统计的共同已开奖期；未发布的回本组票不计作亏损，也不补算为实际成绩。</p>
@@ -32,15 +56,23 @@
 <tr v-for="key in ['baseline','return_allocation']" :key="key"><td>{{key==='baseline'?'完整11码复式':'8＋1＋1＋1回本组票'}}</td><td>{{liveReport.compound11_monitor.paired[key].periods}}</td><td>{{dec(liveReport.compound11_monitor.paired[key].mean_hits,3)}}</td><td>{{liveReport.compound11_monitor.paired[key].break_even_periods}} / {{liveReport.compound11_monitor.paired[key].prize_complete_periods}}</td><td>{{pct(liveReport.compound11_monitor.paired[key].break_even_rate)}}</td><td>{{liveReport.compound11_monitor.paired[key].profitable_periods}}</td><td>{{money(liveReport.compound11_monitor.paired[key].net_profit)}}</td></tr>
 </tbody></table></div>
 <details><summary>各自全部实际发布期（样本长度不同）</summary><p v-for="key in ['baseline','return_allocation']" :key="key">{{key==='baseline'?'完整11码复式':'回本组票'}}：{{liveReport.compound11_monitor[key].periods}}期，平均覆盖{{dec(liveReport.compound11_monitor[key].mean_hits,3)}}号，回本{{liveReport.compound11_monitor[key].break_even_periods}}次，累计净额{{money(liveReport.compound11_monitor[key].net_profit)}}。</p></details>
-<details open><summary>逐期号码、奖金与实际倍投</summary><div class="scroll" tabindex="0" role="region" aria-label="11号池逐期实盘档案"><table><thead><tr><th>期号 / 纳入状态</th><th>完整复式：命中 / 奖金 / 净额</th><th>回本组票：命中 / 奖金 / 净额</th><th>同池对照</th><th>号码与注数</th></tr></thead><tbody><tr v-for="row in liveReport.compound11_monitor.rows" :key="row.issue" :data-compound11-issue="row.issue">
+<details><summary>逐期号码、奖金与实际倍投</summary><div class="scroll" tabindex="0" role="region" aria-label="11号池逐期实盘档案"><table><thead><tr><th>期号 / 纳入状态</th><th>完整复式：命中 / 奖金 / 净额</th><th>回本组票：命中 / 奖金 / 净额</th><th>同池对照</th><th>号码与注数</th></tr></thead><tbody><tr v-for="row in liveReport.compound11_monitor.rows" :key="row.issue" :data-compound11-issue="row.issue">
 <td>{{row.issue}} · {{row.status==='pending'?'待开奖':row.eligible_for_aggregate?'已校验':'未纳入汇总'}}<br><a :href="row.raw_file" target="_blank" rel="noopener">原始日档案</a></td>
 <td><template v-if="row.baseline">{{val(row.baseline.hits)}}号 / {{money(row.baseline.total_prize)}} / {{money(row.baseline.net_profit)}}<br><span class="nums">{{nums(row.baseline.covered_winners)}}</span></template><template v-else>日档案未包含</template></td>
 <td><template v-if="row.return_allocation">{{val(row.return_allocation.hits)}}号 / {{money(row.return_allocation.total_prize)}} / {{money(row.return_allocation.net_profit)}}<br><span class="nums">{{nums(row.return_allocation.covered_winners)}}</span></template><template v-else>日档案未包含</template></td>
 <td>{{row.same_pool_same_budget===true?'同一11号池、22元':row.same_pool_same_budget===false?'池或成本不同，未配对':'没有共同票组'}}<br><span v-if="row.exclusion_reasons.length" class="muted">{{row.exclusion_reasons.join('；')}}</span></td>
 <td><details><summary>查看真实票组</summary><div v-for="key in ['baseline','return_allocation']" :key="key"><template v-if="row[key]"><strong>{{key==='baseline'?'完整复式':'回本组票'}}</strong><p class="nums">号码池：{{nums(row[key].pool_numbers)}}</p><p v-for="(group,i) in row[key].ticket_groups" :key="i" class="nums">{{nums(group.numbers)}} × {{group.multiple}}倍 · {{money(group.cost)}}</p></template></div></details></td>
 </tr></tbody></table></div></details>
+</details>
+<details><summary>查看逐期成绩</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll compact-table" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="live-issue-rows"><thead><tr><th>实际冻结期号 / 状态</th><th>注数 / 不同号码</th><th>覆盖开奖号 / 均匀期望</th><th>重复位置 / 单注最多命中</th><th>基础奖金 / 净额</th><th>实际票组及冻结凭证</th></tr></thead><tbody><tr v-for="r in livePublishedRows" :key="r.issue" :data-issue="r.issue"><td>{{r.issue}} · {{r.status==='pending'?'待开奖':r.eligible_for_aggregate?'已纳入':'未纳入'}}<small v-if="r.exclusion_reasons.length&&r.status!=='pending'"> · {{r.exclusion_reasons.join('、')}}</small></td><template v-if="r.strategies[liveStrategy]"><td>{{r.strategies[liveStrategy].bets}}注 / {{r.strategies[liveStrategy].coverage_count}}号</td><td>{{val(r.strategies[liveStrategy].covered_winner_count)}} / {{r.strategies[liveStrategy].uniform_expected_hits}}</td><td>{{r.strategies[liveStrategy].repeated_number_positions}} / {{val(r.strategies[liveStrategy].max_ticket_hits)}}</td><td>{{money(r.strategies[liveStrategy].total_prize)}} / {{money(r.strategies[liveStrategy].net_profit)}}</td><td><a :href="liveIssueLink(r.issue)">查看实际号码</a> · <a :href="r.raw_file" download>原冻结JSON</a></td></template><td v-else colspan="5">当期未发布此方案，计为缺少方案，不补生成、不计0分。</td></tr></tbody></table></div></details>
+<details><summary>同预算及结构对照</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll compact-table" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="live-pairs"><thead><tr><th>实际方案之差</th><th>共同期数</th><th>平均覆盖差</th><th>累计成本差</th><th>累计净额差 / 完整奖额期</th><th>对照关系</th></tr></thead><tbody><tr v-for="p in liveReport.comparisons" :key="p.name" :data-comparison="p.name"><td>{{strategyName(p.left)}} 减 {{strategyName(p.right)}}</td><td>{{p.periods}}</td><td>{{dec(p.mean_hit_delta,3)}}</td><td>{{money(p.total_cost_delta)}}</td><td>{{money(p.complete_net_delta)}} / {{p.prize_complete_pairs}}期</td><td>{{p.same_budget_structure_required?'同预算且保留完整票组重叠结构':'预算或覆盖结构不同，只比较实际成本与覆盖'}}<template v-if="p.preserves_original_union_all===true">；各共同期均保留原并集</template></td></tr></tbody></table></div><p class="muted">净额只比较双方奖额均完整的共同期。负数表示左侧方案更低。均匀对照是冻结时已经发布的那一组号码，单次对照也有随机波动；这里不做显著性检验。</p></details>
+<details><summary>原融合漏号定位 · 排名与构票分别计算</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="live-loss-funnel"><thead><tr><th>期号</th><th>已覆盖</th><th>进入池但构票漏掉</th><th>被救援替换</th><th>未进融合Top-K且未被救援</th></tr></thead><tbody><tr v-for="r in livePublishedRows.filter(r=>r.original_fusion_loss)" :key="r.issue"><td>{{r.issue}}</td><td v-for="key in ['covered','candidate_not_ticketed','removed_by_rescue','below_fusion_cutoff']"><details v-if="r.original_fusion_loss[key]!==null"><summary>{{r.original_fusion_loss[key].length}}个</summary><span class="nums">{{nums(r.original_fusion_loss[key])}}</span></details><span v-else>待开奖</span></td></tr></tbody></table></div><p class="muted">四列互不重复，已开奖时合计20个开奖号。这里定位原融合的筛选损失，不能解释随机号码为什么开出，也不将其他缩池规则补算为当时推荐。</p></details>
+<details id="live-budget-increments"><summary>号码池大小与实际成本</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll compact-table" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="live-budget-steps"><thead><tr><th>已冻结档位之差</th><th>共同期数</th><th>每期平均多覆盖</th><th>累计成本增加</th><th>净额增加 / 完整期数</th><th>原号保留</th><th>逐期新增与丢失</th></tr></thead><tbody><tr v-for="s in liveReport.budget_steps" :key="s.from_size+'-'+s.to_size" :data-step="s.from_size+'-'+s.to_size"><td>{{s.from_size}} → {{s.to_size}}号</td><td>{{s.periods}}</td><td>{{dec(s.mean_hit_delta,3)}}</td><td>{{money(s.total_cost_delta)}}</td><td>{{money(s.complete_net_delta)}} / {{s.prize_complete_pairs}}期</td><td>{{s.preserves_original_union_all===null?'—':s.preserves_original_union_all?'各共同期全部保留':'部分期丢号，不能保证覆盖不减'}}<template v-if="s.same_cost_more_numbers_all===true"> · 同成本扩大并集</template></td><td><details v-if="s.periods"><summary>查看每期增量</summary><p v-for="r in s.rows" :key="r.issue">{{r.issue}}：覆盖差{{val(r.hit_delta)}}，成本差{{money(r.cost_delta)}}，净额差{{money(r.net_delta)}}；新增命中 <span class="nums">{{nums(r.added_winners)}}</span>；丢失命中 <span class="nums">{{nums(r.dropped_winners)}}</span>。</p></details></td></tr></tbody></table></div><p class="muted">仅用双方实际发布、通过纳入校验的共同期；缺档不计0分。25→30、35→40号可能同成本扩大并集，但改变了号码池，逐注奖金也可能改变。短样本仅描述，不按结果选默认档位。</p></details>
+<details><summary>汇总校验凭证</summary><p class="hash">汇总内容SHA-256：{{liveReport.content_sha256}}（当前读取视图；不是新的开奖前签署凭证）</p></details>
+</template>
 </section>
-<section id="jackpot-trial" :aria-busy="jackpotTrialBusy">
+<details class="card" id="jackpot-trial" :aria-busy="jackpotTrialBusy" @toggle="$event.target.open && openTrial('jackpot')">
+<summary>选十头奖试验</summary>
 <h3>选十头奖目标 · 每个候选11注、22元</h3>
 <p>主指标为至少一注选十中十。头奖为浮动奖额，号码池总共覆盖多少开奖号另计。</p>
 <p v-if="jackpotTrialError" class="error" role="alert">{{jackpotTrialError}}</p>
@@ -105,8 +137,9 @@
 <p>{{jackpotTrialReport.study.payload.comparison.note}}</p>
 <div class="scroll" tabindex="0" role="region" aria-label="同22元均匀头奖概率"><table id="jackpot-structure-table"><thead><tr><th>结构</th><th>不同选十单式 / 成本</th><th>均匀基准头奖约1 /</th></tr></thead><tbody><tr v-for="r in jackpotTrialReport.study.payload.comparison.rows" :key="r.key"><td>{{r.label}}</td><td>{{r.distinct_tickets}}种 / {{money(r.cost)}}</td><td>{{Math.round(r.top_odds).toLocaleString()}}</td></tr></tbody></table></div>
 </details>
-</section>
-<section id="pool11-trial" :aria-busy="pool11TrialBusy">
+</details>
+<details class="card" id="pool11-trial" :aria-busy="pool11TrialBusy" @toggle="$event.target.open && openTrial('pool11')">
+<summary>11号候选试验</summary>
 <h3>11号同预算候选 · 事前冻结跟踪</h3>
 <p v-if="pool11TrialError" class="error" role="alert">{{pool11TrialError}}</p>
 <button @click="loadPool11Trial" :disabled="pool11TrialBusy">{{pool11TrialBusy?'读取中…':'刷新11号候选'}}</button>
@@ -123,19 +156,9 @@
 </template>
 </template>
 <p v-else-if="!pool11TrialBusy&&!pool11TrialError" class="muted">尚无独立签署的11号候选档案；历史缺档不补造。</p>
-</section>
-<div v-if="liveSelectedStats" class="metrics" id="live-metrics">
-<div class="metric">本方案实际样本<strong>{{liveSelectedStats.periods}}期</strong></div><div class="metric">平均覆盖开奖号<strong>{{dec(liveSelectedStats.mean_hits)}} / 20</strong></div><div class="metric">同号数均匀期望<strong>{{dec(liveSelectedStats.mean_uniform_expected_hits)}}</strong></div><div class="metric">每期平均重复位置<strong>{{dec(liveSelectedStats.mean_repeated_positions)}}</strong></div><div class="metric">累计成本<strong>{{money(liveSelectedStats.total_cost)}}</strong></div><div class="metric">累计基础奖金 / 净额<strong>{{money(liveSelectedStats.total_prize)}} / {{money(liveSelectedStats.net_profit)}}</strong></div>
-</div>
-<p v-if="liveSelectedStats&&liveSelectedStats.prize_complete_periods!==liveSelectedStats.periods" class="notice">奖金仅有{{liveSelectedStats.prize_complete_periods}}期完整；不将待确认浮动奖额按0元计算，累计奖金及净额暂不展示。</p>
-<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="live-issue-rows"><thead><tr><th>实际冻结期号 / 状态</th><th>注数 / 不同号码</th><th>覆盖开奖号 / 均匀期望</th><th>重复位置 / 单注最多命中</th><th>基础奖金 / 净额</th><th>实际票组及冻结凭证</th></tr></thead><tbody><tr v-for="r in livePublishedRows" :key="r.issue" :data-issue="r.issue"><td>{{r.issue}} · {{r.status==='pending'?'待开奖':r.eligible_for_aggregate?'已纳入':'未纳入'}}<small v-if="r.exclusion_reasons.length&&r.status!=='pending'"> · {{r.exclusion_reasons.join('、')}}</small></td><template v-if="r.strategies[liveStrategy]"><td>{{r.strategies[liveStrategy].bets}}注 / {{r.strategies[liveStrategy].coverage_count}}号</td><td>{{val(r.strategies[liveStrategy].covered_winner_count)}} / {{r.strategies[liveStrategy].uniform_expected_hits}}</td><td>{{r.strategies[liveStrategy].repeated_number_positions}} / {{val(r.strategies[liveStrategy].max_ticket_hits)}}</td><td>{{money(r.strategies[liveStrategy].total_prize)}} / {{money(r.strategies[liveStrategy].net_profit)}}</td><td><a :href="liveIssueLink(r.issue)">查看实际号码</a> · <a :href="r.raw_file" download>原冻结JSON</a></td></template><td v-else colspan="5">当期未发布此方案，计为缺少方案，不补生成、不计0分。</td></tr></tbody></table></div>
-<details open><summary>共同期配对 · 同预算对照与结构节省分开看</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="live-pairs"><thead><tr><th>实际方案之差</th><th>共同期数</th><th>平均覆盖差</th><th>累计成本差</th><th>累计净额差 / 完整奖额期</th><th>对照关系</th></tr></thead><tbody><tr v-for="p in liveReport.comparisons" :key="p.name" :data-comparison="p.name"><td>{{strategyName(p.left)}} 减 {{strategyName(p.right)}}</td><td>{{p.periods}}</td><td>{{dec(p.mean_hit_delta,3)}}</td><td>{{money(p.total_cost_delta)}}</td><td>{{money(p.complete_net_delta)}} / {{p.prize_complete_pairs}}期</td><td>{{p.same_budget_structure_required?'同预算且保留完整票组重叠结构':'预算或覆盖结构不同，只比较实际成本与覆盖'}}<template v-if="p.preserves_original_union_all===true">；各共同期均保留原并集</template></td></tr></tbody></table></div><p class="muted">净额只比较双方奖额均完整的共同期。负数表示左侧方案更低。均匀对照是冻结时已经发布的那一组号码，单次对照也有随机波动；这里不做显著性检验。</p></details>
-<details><summary>原融合漏号定位 · 排名与构票分别计算</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="live-loss-funnel"><thead><tr><th>期号</th><th>已覆盖</th><th>进入池但构票漏掉</th><th>被救援替换</th><th>未进融合Top-K且未被救援</th></tr></thead><tbody><tr v-for="r in livePublishedRows.filter(r=>r.original_fusion_loss)" :key="r.issue"><td>{{r.issue}}</td><td v-for="key in ['covered','candidate_not_ticketed','removed_by_rescue','below_fusion_cutoff']"><details v-if="r.original_fusion_loss[key]!==null"><summary>{{r.original_fusion_loss[key].length}}个</summary><span class="nums">{{nums(r.original_fusion_loss[key])}}</span></details><span v-else>待开奖</span></td></tr></tbody></table></div><p class="muted">四列互不重复，已开奖时合计20个开奖号。这里定位原融合的筛选损失，不能解释随机号码为什么开出，也不将其他缩池规则补算为当时推荐。</p></details>
-<details open id="live-budget-increments"><summary>增加或减少号码池：实际多花多少、多覆盖多少</summary><p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="live-budget-steps"><thead><tr><th>已冻结档位之差</th><th>共同期数</th><th>每期平均多覆盖</th><th>累计成本增加</th><th>净额增加 / 完整期数</th><th>原号保留</th><th>逐期新增与丢失</th></tr></thead><tbody><tr v-for="s in liveReport.budget_steps" :key="s.from_size+'-'+s.to_size" :data-step="s.from_size+'-'+s.to_size"><td>{{s.from_size}} → {{s.to_size}}号</td><td>{{s.periods}}</td><td>{{dec(s.mean_hit_delta,3)}}</td><td>{{money(s.total_cost_delta)}}</td><td>{{money(s.complete_net_delta)}} / {{s.prize_complete_pairs}}期</td><td>{{s.preserves_original_union_all===null?'—':s.preserves_original_union_all?'各共同期全部保留':'部分期丢号，不能保证覆盖不减'}}<template v-if="s.same_cost_more_numbers_all===true"> · 同成本扩大并集</template></td><td><details v-if="s.periods"><summary>查看每期增量</summary><p v-for="r in s.rows" :key="r.issue">{{r.issue}}：覆盖差{{val(r.hit_delta)}}，成本差{{money(r.cost_delta)}}，净额差{{money(r.net_delta)}}；新增命中 <span class="nums">{{nums(r.added_winners)}}</span>；丢失命中 <span class="nums">{{nums(r.dropped_winners)}}</span>。</p></details></td></tr></tbody></table></div><p class="muted">仅用双方实际发布、通过纳入校验的共同期；缺档不计0分。25→30、35→40号可能同成本扩大并集，但改变了号码池，逐注奖金也可能改变。短样本仅描述，不按结果选默认档位。</p></details>
-<p class="hash">汇总内容SHA-256：{{liveReport.content_sha256}}（当前读取视图；不是新的开奖前签署凭证）</p>
-</template>
-</section>
-<section class="card" id="prospective-review" aria-labelledby="prospective-title">
+</details>
+<details class="card" id="prospective-review" @toggle="$event.target.open && openTrial('prospective')">
+<summary>事前研究候选</summary>
 <h2 id="prospective-title">事前研究候选 · 实际号码与持续复盘</h2>
 <p id="trial-automation-status" role="status">研究自动冻结：<strong>{{trialAutomationName(prospectiveReport?.automation?.status)}}</strong><span v-if="prospectiveReport?.automation?.issue"> · {{prospectiveReport.automation.issue}}期</span><span v-if="prospectiveReport?.automation?.checked"> · {{fmt(prospectiveReport.automation.checked)}}</span>。固定跟踪同一组候选，不按上期奖金换模型。</p>
 <p v-if="prospectiveReport?.automation?.error" class="error" role="alert">{{prospectiveReport.automation.error}}</p><p v-for="failure in prospectiveReport?.automation?.failed||[]" class="error" role="alert">{{failure.family==='number_models'?'选号模型':'同池构票'}}：{{failure.error}}</p>
@@ -212,8 +235,39 @@
 <p v-else-if="prospectivePeriod" class="notice" role="status">本期明细尚未读取，请刷新试验复盘。</p>
 <p v-else-if="prospectiveReport&&!prospectiveBusy" class="muted">当前没有可读取的实际事前研究候选，历史缺档不补造。</p>
 <p v-if="prospectiveReport" class="notice">{{prospectiveReport.note}} 奖金按逐注结算，号码池覆盖更多不保证奖金更高；这里不作显著性判断，也不按奖金排序。研究池加入交集后仍保存在浏览器，清空选择不会删除。</p>
-</section>
+</details>
 </main>
 <script>
-Vue.createApp({mixins:[ReviewCommonMixin,PoolIntersection.vueMixin(),LiveReviewMixin,ProspectiveReviewMixin],data(){return {data:{},reviewNotice:''}},methods:{async followAnchor(){let id;try{id=decodeURIComponent(location.hash.slice(1))}catch(_){return}if(!id)return;await Vue.nextTick();const target=document.getElementById(id);if(!target)return;for(let node=target;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;target.scrollIntoView()}},async mounted(){for(const method of ['loadLiveReview','loadPool11Trial','loadJackpotTrial','loadProspectiveReview'])await Promise.allSettled([this[method]()]);await this.followAnchor()}}).mount('#app');
+Vue.createApp({
+  mixins: [ReviewCommonMixin, PoolIntersection.vueMixin(), LiveReviewMixin, ProspectiveReviewMixin],
+  data() { return {data: {}, reviewNotice: ''}; },
+  methods: {
+    async openTrial(name) {
+      if (name === 'pool11' && !this.pool11TrialBusy && !this.pool11TrialReport) await this.loadPool11Trial();
+      if (name === 'jackpot' && !this.jackpotTrialBusy && !this.jackpotTrialReport) await this.loadJackpotTrial();
+      if (name === 'prospective' && !this.prospectiveBusy && !this.prospectiveReport) await this.loadProspectiveReview();
+    },
+    async followAnchor() {
+      let id;
+      try { id = decodeURIComponent(location.hash.slice(1)); } catch (_) { return; }
+      if (!id) return;
+      if (id.startsWith('jackpot-')) await this.openTrial('jackpot');
+      if (id.startsWith('pool11-trial')) await this.openTrial('pool11');
+      if (id.startsWith('prospective-') || id.startsWith('coverage-pair')) await this.openTrial('prospective');
+      await Vue.nextTick();
+      const target = document.getElementById(id);
+      if (!target) return;
+      for (let node = target; node; node = node.parentElement) {
+        if (node.tagName === 'DETAILS') node.open = true;
+      }
+      target.scrollIntoView();
+    }
+  },
+  async mounted() {
+    const strategy = new URLSearchParams(location.search).get('strategy');
+    if (strategy) this.liveStrategy = strategy;
+    await this.loadLiveReview();
+    await this.followAnchor();
+  }
+}).mount('#app');
 </script></body></html>

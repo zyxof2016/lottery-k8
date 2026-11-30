@@ -44,8 +44,8 @@ SQLite WAL 事务统一 CLI/Web 去重；号码及票组顺序不影响身份，
 收益仅扣除已结算成本，待开奖成本单列；中奖方案数与不同中奖期数分别显示。
 固定奖金为规则表参考金额，不含选十浮动头奖及官方可能的当期奖额调整。
 
-网页写操作必须登录管理员，并校验同源请求、会话和 CSRF；登录及写入有持久化频率限制。
-首次启动 Rust 服务（或执行 `lottery-server init-admin`）自动生成管理员，密码写入权限600的 `data/admin-password.txt`，默认账号 `admin`。
+网页直接使用共享方案库、主种子设置与研究任务。任何能访问服务的人都可执行这些操作。
+写请求保留同源校验，每个客户端 IP 每分钟最多 60 次，计数保存在 `data/request_limits.sqlite3`。
 生产设置 `LOTTERY_REQUIRE_HTTPS=1`、`LOTTERY_TRUST_PROXY=1`，仅通过受信任反向代理访问应用。
 跨域写入默认关闭。生产 IP HTTPS 使用 Let's Encrypt 短期证书，需定时续期并重载 nginx。
 

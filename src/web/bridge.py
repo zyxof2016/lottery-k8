@@ -1,7 +1,7 @@
 """Private stdin/stdout compatibility worker, launched only by the Rust server.
 
-No listener is opened. Rust authenticates, checks CSRF/origin and rate-limits
-every request before forwarding it; Python only runs the computation.
+No listener is opened. Rust checks the origin and rate-limits writes before
+forwarding requests; Python only runs the computation.
 """
 import asyncio
 import base64

@@ -62,6 +62,7 @@ class GeneratePlanRequest(BaseModel):
     bankers: Optional[int] = Field(default=None, description="胆码数")
     drags: Optional[int] = Field(default=None, description="拖码数")
     auto_save: bool = Field(default=False, description="是否直接保存到方案库")
+    selection_method: str = Field(default='legacy', description='legacy / prize_pool_v1（按玩法研究推荐）')
 
 
 class SaveRecordRequest(BaseModel):
@@ -79,6 +80,7 @@ class SaveRecordRequest(BaseModel):
     compound_numbers: list[int] = Field(default_factory=list)
     bankers: list[int] = Field(default_factory=list)
     drags: list[int] = Field(default_factory=list)
+    pool_metadata: Optional[dict[str, Any]] = None
 
 
 class UpdateConfigRequest(BaseModel):
@@ -93,6 +95,7 @@ class CustomBacktestRequest(BaseModel):
     bankers: Optional[int] = Field(default=None)
     drags: Optional[int] = Field(default=None)
     number_mode: str = Field(default="fixed")
+    selection_method: str = Field(default='legacy')
 
 
 def _get_draw_records() -> list[DrawRecord]:
@@ -152,6 +155,12 @@ def generate_plan(req: GeneratePlanRequest) -> dict[str, Any]:
         else:
             raise ValueError(f"不支持的玩法形态: {req.mode}")
 
+        pool_meta = None
+        if req.selection_method == 'prize_pool_v1':
+            from src.prize_pool import apply_prize_pool
+            pool_meta = apply_prize_pool(plan, draws)
+        elif req.selection_method != 'legacy':
+            raise ValueError('未知的推荐取号方法')
         actual_tickets = plan.expanded_tickets()
         plan_dict = {
             "pick_n": plan.pick_n, "mode": plan.mode.value, "issue": plan.issue,
@@ -162,6 +171,12 @@ def generate_plan(req: GeneratePlanRequest) -> dict[str, Any]:
             "tickets": actual_tickets if req.mode == "single_multi" else actual_tickets[:20],
             "compound_numbers": plan.compound_numbers, "bankers": plan.bankers, "drags": plan.drags,
         }
+        plan_dict['selection_method'] = req.selection_method
+        if pool_meta is not None:
+            from src.prize_pool import pool_evidence
+            from src.compound_profile import profile
+            plan_dict.update(pool_metadata=pool_meta, pool_evidence=pool_evidence(pool_meta),
+                prize_pool_analysis=profile(plan.pick_n, pool_meta['pool_size'], target_issue))
         if req.mode == "compound":
             from src.compound_profile import profile
             analysis = profile(plan.pick_n, len(plan.compound_numbers), target_issue)
@@ -194,12 +209,43 @@ def _get_now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
+def _same_json_values(received, expected):
+    """Ignore JSON number spelling, while keeping booleans distinct from 0/1."""
+    if type(expected) in (int, float):
+        return type(received) in (int, float) and received == expected
+    if isinstance(expected, dict):
+        return (isinstance(received, dict) and received.keys() == expected.keys()
+                and all(_same_json_values(received[k], v) for k, v in expected.items()))
+    if isinstance(expected, (list, tuple)):
+        return (isinstance(received, list) and len(received) == len(expected)
+                and all(_same_json_values(a, b) for a, b in zip(received, expected)))
+    return type(received) is type(expected) and received == expected
+
+
 def _store_validated_record(req: SaveRecordRequest, master_seed: int) -> str:
     validate_pick_n(req.pick_n)
     mode = PlayMode(req.mode)
     number_mode = NumberMode(req.number_mode)
     if not req.issue.isdigit() or len(req.issue) != 7:
         raise ValueError("期号须为7位数字")
+    if req.strategy_name.endswith(':prize_pool_v1') and req.pool_metadata is None:
+        raise ValueError('按玩法研究推荐缺少训练证据，请重新生成')
+    if req.pool_metadata is not None:
+        from src.prize_pool import apply_prize_pool
+        # Recompute from the same historical prefix before retaining model evidence.
+        if mode == PlayMode.COMPOUND:
+            expected = generate_compound(req.pick_n, req.issue, len(req.compound_numbers), master_seed, number_mode)
+        elif mode == PlayMode.SINGLE_MULTI:
+            expected = generate_single_multi(req.pick_n, req.issue, len(req.tickets), master_seed, number_mode)
+        else:
+            raise ValueError('该方案不支持按玩法推荐证据')
+        meta = apply_prize_pool(expected, _get_draw_records())
+        actual = sorted(req.compound_numbers) if mode == PlayMode.COMPOUND else req.tickets
+        wanted = expected.compound_numbers if mode == PlayMode.COMPOUND else expected.tickets
+        # JSON clients round-trip tuples as lists and 1.0 as 1. Compare values
+        # after normalization, rather than their representation-dependent hash.
+        if not _same_json_values(req.pool_metadata, meta) or actual != wanted or req.strategy_name != expected.strategy_name:
+            raise ValueError('推荐号码或训练证据与历史前缀不一致，请重新生成')
     for numbers in [*req.tickets, req.compound_numbers, req.bankers, req.drags]:
         if len(numbers) != len(set(numbers)) or any(n < 1 or n > 80 for n in numbers):
             raise ValueError("号码须为1～80且同组内不得重复")
@@ -228,7 +274,8 @@ def _store_validated_record(req: SaveRecordRequest, master_seed: int) -> str:
         strategy_name=req.strategy_name, rationale=req.rationale, bet_count=bet_count,
         cost=bet_count * BET_COST, top_prize_prob=p_top, top_prize_odds=1 / p_top,
         tickets=tickets, compound_numbers=req.compound_numbers if mode == PlayMode.COMPOUND else [],
-        bankers=req.bankers if mode == PlayMode.DANTUO else [], drags=req.drags if mode == PlayMode.DANTUO else [])
+        bankers=req.bankers if mode == PlayMode.DANTUO else [], drags=req.drags if mode == PlayMode.DANTUO else [],
+        pool_metadata=req.pool_metadata)
     return insert_play(record, DEFAULT_PLAY_STORE).record.id
 
 
@@ -243,7 +290,11 @@ def save_record(req: SaveRecordRequest) -> dict[str, Any]:
     settle_play_records(draws, DEFAULT_PLAY_STORE)
     from src.recommendations import archive_interactive
     saved = next(r for r in load_play(DEFAULT_PLAY_STORE) if r.id == rec_id)
-    archive_interactive(DEFAULT_DATA_PATH.parent, saved.to_dict(), draws)
+    from src.prize_pool import pool_evidence
+    archived = saved.to_dict()
+    if saved.pool_metadata is not None:
+        archived['pool_evidence'] = pool_evidence(saved.pool_metadata)
+    archive_interactive(DEFAULT_DATA_PATH.parent, archived, draws)
     return {"success": True, "id": rec_id, "message": "方案已成功保存到您的方案库"}
 
 
@@ -344,6 +395,7 @@ def run_custom_backtest(req: CustomBacktestRequest) -> dict[str, Any]:
             pool_size=req.pool_size,
             banker_count=req.bankers,
             drag_count=req.drags,
+            selection_method=req.selection_method,
         )
 
         return {
@@ -359,10 +411,12 @@ def run_custom_backtest(req: CustomBacktestRequest) -> dict[str, Any]:
                 "any_prize_rate": report.any_prize_rate,
                 "top_prize_periods": report.top_periods,
                 "max_single_hits": report.max_hits_best,
-                "first_issue": draws[0].issue,
-                "last_issue": draws[-1].issue,
+                "first_issue": report.first_issue or draws[0].issue,
+                "last_issue": report.last_issue or draws[-1].issue,
                 "number_mode": n_mode.value,
                 "compound_review": report.compound_review,
+                "selection_method": req.selection_method,
+                "recommendation_review": report.recommendation_review,
             },
         }
     except Exception as e:

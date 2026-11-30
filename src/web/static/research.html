@@ -19,15 +19,30 @@ button:disabled{opacity:.5}table{border-collapse:collapse;width:100%;font-size:1
 th,td{text-align:left;padding:10px;border-bottom:1px solid #e4e8ef}.scroll{overflow:auto}
 .muted{color:#5b687e}#status{white-space:pre-wrap}details{margin-top:18px}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
+<link rel="stylesheet" href="/static/app-shell.css?v=20261130">
+</head>
+<body class="app-page"><header class="app-shell"><nav aria-label="常用功能">
+<a href="/" class="app-brand">快乐8</a>
+<a href="/pools">冻结号码</a>
+<a href="/">生成方案</a>
+<a href="/?tab=records">方案库</a>
+<a href="/reviews">对奖</a>
+<details class="app-more"><summary>更多</summary><div class="app-more-menu">
+<a href="/?tab=draws">开奖历史</a>
+<a href="/trials#live-review">实际成绩</a>
+<a href="/research" aria-current="page">研究档案</a>
+<a href="/?tab=settings">设置</a>
+</div></details>
+</nav></header>
 <main>
-<nav class="page-nav" aria-label="页面导航"><a href="/">首页</a><a href="/pools">号码池与排序</a><a href="/reviews">单期复盘</a><a href="/trials">持续跟踪</a><a href="/research" class="current" aria-current="page">研究结论</a></nav>
-<h1>研究结论</h1>
+
+<h1 class="app-section-title">研究档案</h1>
 <div id="reports" v-cloak>
 <section class="card" id="research-conclusions"><h2>研究结论一览</h2>
 <p>下表是已结束的历史滚动研究。每项都和同号数、同预算的均匀随机对照比较，并做多重比较校正；点名称查看完整结果。</p>
 <p v-if="historicalBusy" role="status">正在读取研究报告…</p><div v-if="historicalErrors.length" class="error" role="alert"><p v-for="message in historicalErrors">{{message}}</p><button @click="loadHistoricalReports(true)" :disabled="historicalBusy">重试未完成的研究报告</button></div>
-<div class="scroll"><table id="research-conclusion-table"><thead><tr><th>研究</th><th>回放区间</th><th>期数</th><th>是否通过替换门槛</th><th>结论</th></tr></thead><tbody>
-<tr><td><a href="/pools">各算法80号排序覆盖</a></td><td colspan="2">全部已开奖期</td><td>否</td><td>22种算法覆盖全部20个开奖号平均都要约前77名，与均匀随机的77.14名相同</td></tr>
+<div class="scroll compact-table" tabindex="0" role="region" aria-label="研究结论总表"><table id="research-conclusion-table"><thead><tr><th>研究</th><th>回放区间</th><th>期数</th><th>是否通过替换门槛</th><th>结论</th></tr></thead><tbody>
+<tr><td><a href="/pools#ranked-numbers">各算法80号排序覆盖</a></td><td colspan="2">全部已开奖期</td><td>否</td><td>22种算法覆盖全部20个开奖号平均都要约前77名，与均匀随机的77.14名相同</td></tr>
 <tr v-for="r in researchConclusions" :key="r.id" :data-research="r.id"><td><a :href="'#'+r.id">{{r.title}}</a></td><td>{{r.range}}</td><td>{{r.periods}}</td><td>{{r.passed?'是（待未来确认）':'否'}}</td><td>{{r.conclusion}}</td></tr>
 </tbody></table></div>
 <p class="muted">历史已被反复探索，通过历史门槛也只表示值得做未来事前确认；没有任何选号规则被证明优于随机。</p></section>
@@ -42,7 +57,7 @@ th,td{text-align:left;padding:10px;border-bottom:1px solid #e4e8ef}.scroll{overf
 <template v-if="coverageTargetRequirement.attainable_within_70">要让“至少覆盖{{coverageTargetHits}}个”的均匀参考概率达到{{coverageTargetPercent}}%，精确最小需要 <strong>{{coverageTargetRequirement.minimum_size}}个不同号码</strong>。现有档位中最小为 <strong>{{coverageTargetRequirement.available_size}}号 / {{coverageTargetRequirement.available_bets}}注 / {{money(coverageTargetRequirement.available_cost)}}</strong>，参考概率{{prob(coverageTargetRequirement.available_probability)}}。<button @click="coverageTargetSize=coverageTargetRequirement.available_size">比较该档位</button></template>
 <template v-else>在最多70个不同号码的约束下，均匀参考无法满足此目标。即使用70号，覆盖至少{{coverageTargetHits}}个的参考概率也只有{{prob(coverageTargetRequirement.maximum_reference_probability_within_70)}}。可以调整覆盖目标或所需概率；不会推荐80号全包。</template>
 </div>
-<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll" tabindex="0" role="region" aria-label="可横向滚动的数据表"><table id="coverage-target-tiers"><thead><tr><th>不同号码 / 最少注数</th><th>成本 / 重复位置</th><th>平均覆盖 / 20</th><th>至少{{coverageTargetHits}}个的均匀参考概率</th></tr></thead><tbody><tr v-for="s in coverageTargets.options" :key="s.size"><td>{{s.size}}号 / {{s.bets}}注</td><td>{{money(s.cost)}} / {{s.repeated_positions}}</td><td>{{s.expected_hits}}</td><td>{{prob(s.probabilities[String(coverageTargetHits)])}}</td></tr></tbody></table></div>
+<p class="muted scroll-hint">宽表可左右滚动；键盘可聚焦表格后使用方向键。</p><div class="scroll compact-table" tabindex="0" role="region" aria-label="号码池档位"><table id="coverage-target-tiers"><thead><tr><th>不同号码 / 最少注数</th><th>成本 / 重复位置</th><th>平均覆盖 / 20</th><th>至少{{coverageTargetHits}}个的均匀参考概率</th></tr></thead><tbody><tr v-for="s in coverageTargets.options" :key="s.size"><td>{{s.size}}号 / {{s.bets}}注</td><td>{{money(s.cost)}} / {{s.repeated_positions}}</td><td>{{s.expected_hits}}</td><td>{{prob(s.probabilities[String(coverageTargetHits)])}}</td></tr></tbody></table></div>
 <p class="muted">{{coverageTargets.note}} 最少注数按每注选十、完整覆盖所选池计算；25号等非整十档位会有必要的重复位置。上面的选择只做比较，不更改默认推荐或已有冻结；各期实际冻结的号码见<a href="/pools">号码池与排序</a>。</p>
 <a href="#cross-pool-report">查看交集、频次和去重的同球数滚动验证</a>
 </template>
@@ -155,16 +170,15 @@ th,td{text-align:left;padding:10px;border-bottom:1px solid #e4e8ef}.scroll{overf
 </section>
 <section class="card"><strong>确认实验</strong><p>通过命令行冻结配置与确认期日程，开奖前生成不可覆盖的发布包，窗口结束后一次性确认。报告包含缺失发布记录；可信模式校验官方日程证据，并要求开奖前 RFC3161 独立签名时间戳。最小效应与功效规划需预先冻结；普通本地模式会明确标记未取得独立时间证明。</p></section>
 </main>
-<script src="/static/auth.js"></script>
 <script>
 const form=document.querySelector('#form'),run=document.querySelector('#run'),status=document.querySelector('#status');
 const fmt=x=>x===null?'样本不足':Number(x).toFixed(4);
 let activeRun=null,activeJob=null;
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function loadJobHistory(){const jobs=await fetch('/api/research/jobs').then(r=>r.json());const body=document.querySelector('#history');body.replaceChildren();jobs.forEach(job=>{const row=document.createElement('p');row.append(document.createTextNode(`${new Date(job.created*1000).toLocaleString()} · ${job.kind} · ${job.status} · ${job.done}/${job.total} `));if(job.status==='completed'){const a=document.createElement('a');a.href=`/api/research/runs/${job.id}/report.json`;a.textContent='下载报告';row.append(a);if(job.kind==='evaluate'){const open=document.createElement('button');open.textContent='查看';open.onclick=()=>fetch(a.href).then(r=>r.json()).then(report=>render({report,run_id:job.id,report_url:a.href,trace_url:`/api/research/runs/${job.id}/trace.jsonl.gz`}));row.append(open)}}else if(['queued','running'].includes(job.status)){const cancel=document.createElement('button');cancel.textContent='取消';cancel.onclick=()=>authFetch(`/api/research/jobs/${job.id}/cancel`,{method:'POST'}).then(loadJobHistory);row.append(cancel)}if(job.error)row.append(document.createTextNode(job.error));body.append(row)})}
+async function loadJobHistory(){const jobs=await fetch('/api/research/jobs').then(r=>r.json());const body=document.querySelector('#history');body.replaceChildren();jobs.forEach(job=>{const row=document.createElement('p');row.append(document.createTextNode(`${new Date(job.created*1000).toLocaleString()} · ${job.kind} · ${job.status} · ${job.done}/${job.total} `));if(job.status==='completed'){const a=document.createElement('a');a.href=`/api/research/runs/${job.id}/report.json`;a.textContent='下载报告';row.append(a);if(job.kind==='evaluate'){const open=document.createElement('button');open.textContent='查看';open.onclick=()=>fetch(a.href).then(r=>r.json()).then(report=>render({report,run_id:job.id,report_url:a.href,trace_url:`/api/research/runs/${job.id}/trace.jsonl.gz`}));row.append(open)}}else if(['queued','running'].includes(job.status)){const cancel=document.createElement('button');cancel.textContent='取消';cancel.onclick=()=>fetch(`/api/research/jobs/${job.id}/cancel`,{method:'POST'}).then(loadJobHistory);row.append(cancel)}if(job.error)row.append(document.createTextNode(job.error));body.append(row)})}
 document.querySelector('#refresh').onclick=loadJobHistory;loadJobHistory();
-document.querySelector('#cancel').onclick=()=>activeJob&&authFetch(`/api/research/jobs/${activeJob}/cancel`,{method:'POST'});
-async function submitJob(body){if(activeJob)throw new Error("已有当前任务，请等待完成或取消");const response=await authFetch('/api/research/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json();if(!response.ok)throw new Error(data.detail);activeJob=data.run_id;document.querySelector('#cancel').hidden=false;try{while(true){const job=await fetch(`/api/research/jobs/${activeJob}`).then(r=>r.json());status.textContent=`${job.kind}：${job.status}，进度 ${job.done}/${job.total}`;if(job.status==='completed'){await loadJobHistory();return {...job,run_id:activeJob,report:await fetch(job.report_url).then(r=>r.json())}}if(['cancelled','failed','interrupted'].includes(job.status))throw new Error(job.error||job.status);await pause(1500)}}finally{activeJob=null;document.querySelector('#cancel').hidden=true}}
+document.querySelector('#cancel').onclick=()=>activeJob&&fetch(`/api/research/jobs/${activeJob}/cancel`,{method:'POST'});
+async function submitJob(body){if(activeJob)throw new Error("已有当前任务，请等待完成或取消");const response=await fetch('/api/research/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json();if(!response.ok)throw new Error(data.detail);activeJob=data.run_id;document.querySelector('#cancel').hidden=false;try{while(true){const job=await fetch(`/api/research/jobs/${activeJob}`).then(r=>r.json());status.textContent=`${job.kind}：${job.status}，进度 ${job.done}/${job.total}`;if(job.status==='completed'){await loadJobHistory();return {...job,run_id:activeJob,report:await fetch(job.report_url).then(r=>r.json())}}if(['cancelled','failed','interrupted'].includes(job.status))throw new Error(job.error||job.status);await pause(1500)}}finally{activeJob=null;document.querySelector('#cancel').hidden=true}}
 ['sensitivity','calibrate'].forEach(kind=>document.querySelector('#'+kind).onclick=async()=>{try{const job=await submitJob({kind,limit:Number(form.elements.limit.value)});status.textContent=`${kind} 已完成，报告可从任务历史下载。`}catch(e){status.textContent=e.message}loadJobHistory()});
 form.elements.top_k.addEventListener('input',()=>{form.elements.rescue_slots.max=Number(form.elements.top_k.value)-1});
 form.addEventListener('submit',async event=>{

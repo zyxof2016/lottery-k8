@@ -34,8 +34,7 @@ class RustWebTests(unittest.TestCase):
         (self.root/'data').mkdir()
         save_to_csv(sample_history(80),self.root/'data/kl8_history.csv')
         (self.root/'data/config.json').write_text('{"master_seed":886688}')
-        self.env = {**os.environ,'LOTTERY_AUTH_FILE':str(self.root/'data/auth.json'),
-                    'LOTTERY_REQUIRE_HTTPS':'0','LOTTERY_TRUST_PROXY':'0',
+        self.env = {**os.environ,'LOTTERY_REQUIRE_HTTPS':'0','LOTTERY_TRUST_PROXY':'0',
                     'LOTTERY_PYTHON':sys.executable,'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1'}
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0)); port=sock.getsockname()[1]
@@ -59,9 +58,6 @@ class RustWebTests(unittest.TestCase):
             time.sleep(.05)
         else:
             self.fail('Rust startup failed: '+(self.root/'server.log').read_text())
-        response=self.client.post(self.url+'/api/auth/login',json={'username':'admin','password':(self.root/'data/admin-password.txt').read_text().strip()})
-        self.assertEqual(response.status_code,200,response.text)
-        self.client.headers['X-CSRF-Token']=response.json()['csrf_token']
 
     def stop(self):
         self.process.terminate()
@@ -96,13 +92,19 @@ class RustWebTests(unittest.TestCase):
         retired=self.client.post(self.url+'/api/plans/generate',json={'mode':'optimized','plan_type':'jackpot_balanced_11'},timeout=30)
         self.assertEqual(retired.status_code,400)
 
-    def test_admin_is_initialized_once_with_private_files(self):
-        password=(self.root/'data/admin-password.txt').read_bytes()
-        for name in ('auth.json','admin-password.txt'):
-            self.assertEqual((self.root/'data'/name).stat().st_mode&0o777,0o600)
-        subprocess.run([str(BINARY),'init-admin'],cwd=self.root,env=self.env,check=True,capture_output=True)
-        self.assertEqual((self.root/'data/admin-password.txt').read_bytes(),password)
-        self.assertEqual(requests.post(self.url+'/api/auth/login',json={'username':'admin','password':'wrong'}).status_code,401)
+    def test_service_has_no_login_routes_or_credentials(self):
+        for name in ('auth.json','auth.sqlite3','admin-password.txt'):
+            self.assertFalse((self.root/'data'/name).exists(),name)
+        for method, path in (('GET','/api/auth/session'),('POST','/api/auth/login'),('POST','/api/auth/logout'),('GET','/static/auth.js')):
+            self.assertEqual(self.client.request(method,self.url+path).status_code,404,path)
+        self.assertFalse(self.client.cookies)
+
+    def test_anonymous_writes_are_rate_limited(self):
+        for _ in range(60):
+            self.assertEqual(self.client.post(self.url+'/api/config',json={}).status_code,422)
+        response=self.client.post(self.url+'/api/config',json={'master_seed':4})
+        self.assertEqual(response.status_code,429)
+        self.assertEqual(self.get('/api/config'),{'master_seed':886688})
 
     def test_complete_compound_diagnostics_survive_real_http_save_archive_and_backtest(self):
         for n, m, bets in ((9, 10, 10), (10, 11, 11)):
@@ -146,9 +148,24 @@ class RustWebTests(unittest.TestCase):
             self.assertEqual(pool['hits'], len(set(pool['numbers']) & set(settled['draw_numbers'])))
         self.assertEqual(self.get('/api/records'), [])
 
-    def test_native_reads_bridge_writes_and_shared_security(self):
-        self.assertEqual(requests.post(self.url+'/api/config',json={'master_seed':3}).status_code,401)
-        self.assertEqual(self.client.post(self.url+'/api/config',json={},headers={'X-CSRF-Token':''}).status_code,403)
+    def test_prize_pool_real_http_keeps_complete_bets_and_reproducible_saved_evidence(self):
+        from math import comb
+        save_to_csv(sample_history(140), self.root/'data/kl8_history.csv')
+        for n, m in ((9, 10), (10, 10), (10, 11)):
+            plan = self.post('/api/plans/generate', {'pick_n': n,
+                'mode': 'single_multi' if n == m else 'compound', 'bets': 1, 'pool_size': m,
+                'issue': '2020141', 'number_mode': 'per_issue', 'selection_method': 'prize_pool_v1'})['plan']
+            self.assertEqual((plan['bet_count'], plan['cost']), (comb(m, n), 2*comb(m, n)))
+            self.assertFalse(plan['pool_metadata']['fallback'])
+            saved = self.post('/api/records', plan)
+            stored = next(r for r in self.get('/api/records') if r['id'] == saved['id'])
+            self.assertEqual(stored['pool_metadata'], plan['pool_metadata'])
+            archived = self.get('/api/recommendations/files/interactive/2020141/'
+                + plan['recommendation_archive']['archive_id'] + '.json')['payload']
+            self.assertEqual(archived['plan']['pool_metadata'], plan['pool_metadata'])
+            self.assertLess(archived['data_cutoff'], plan['issue'])
+
+    def test_native_reads_and_anonymous_bridge_writes(self):
         self.assertEqual(self.client.post(self.url+'/api/config',json={},headers={'Origin':'https://evil.invalid'}).status_code,403)
         self.assertEqual(self.client.post(self.url+'/api/config',data=b'x'*1048577).status_code,413)
         first=self.post('/api/plans/generate',{'pick_n':10,'bets':8,'issue':'2020001'})['plan']
@@ -158,7 +175,7 @@ class RustWebTests(unittest.TestCase):
         self.assertEqual(self.post('/api/records',first)['id'],saved['id'])
         self.post('/api/records/settle',{})
         pending=self.post('/api/plans/generate',{'pick_n':4,'issue':'2030001','bets':2})['plan']
-        self.post('/api/records',pending)
+        pending_id=self.post('/api/records',pending)['id']
         plays=load_play(self.root/'data/play_predictions.json')
         self.assertEqual(sorted(r['id'] for r in self.get('/api/records')),sorted(r.id for r in plays))
         self.assertEqual([r['issue'] for r in self.get('/api/records?status=pending')],['2030001'])
@@ -174,9 +191,10 @@ class RustWebTests(unittest.TestCase):
         self.assertEqual(overview['latest_draw']['issue'],draws[-1].issue)
         self.assertEqual(self.get('/api/draws?limit=3'),[{'issue':r.issue,'date':r.draw_date.isoformat(),'numbers':r.sorted_numbers()} for r in reversed(draws[-3:])])
         self.assertEqual(self.get('/api/config'),{'master_seed':886688})
-        self.assertEqual(self.get('/api/auth/session')['authenticated'],True)
-        self.post('/api/auth/logout',{})
-        self.assertEqual(self.client.post(self.url+'/api/config',json={'master_seed':4}).status_code,401)
+        self.assertEqual(self.post('/api/config',{'master_seed':4})['master_seed'],4)
+        self.assertEqual(self.get('/api/config'),{'master_seed':4})
+        self.assertTrue(self.client.delete(self.url+'/api/records/'+pending_id).json()['success'])
+        self.assertEqual(self.get('/api/records?status=pending'),[])
         self.assertEqual(self.client.get(self.url+'/static/%2e%2e/bridge.py').status_code,404)
         for path in ('/docs','/openapi.json','/redoc'):
             self.assertEqual(self.client.get(self.url+path).status_code,404,path)
@@ -263,6 +281,14 @@ class RustWebTests(unittest.TestCase):
         records=load_from_csv(self.root/'data/kl8_history.csv')
         now=datetime.combine(records[-1].draw_date+timedelta(days=1),datetime.min.time(),timezone.utc)
         daily_freeze(self.root/'data',records,{'research':small_config().to_dict()},clock=lambda:now)
+        issue = f'{int(records[-1].issue) + 1:07d}'
+        catalog = self.get('/api/recommendations/frozen-pools/' + issue)
+        full = self.get('/api/recommendations/issues/' + issue + '?archive=daily')
+        self.assertEqual(catalog['provenance']['sha256'], full['provenance']['sha256'])
+        comparable = [{k: value for k, value in plan.items() if k in catalog['strategies'][0]}
+                      for plan in full['strategies']]
+        self.assertEqual(catalog['strategies'], comparable)
+        self.assertTrue(self.get('/api/recommendations/frozen-pools/2020001')['missing'])
         followup=self.get('/api/recommendations/live-review?limit=7')['compound11_monitor']
         self.assertTrue(followup['rows'][0]['same_pool_same_budget'])
         self.assertEqual(followup['return_allocation']['pending_periods'],1)
