@@ -29,10 +29,15 @@ use tokio::{
 use tokio_util::io::ReaderStream;
 
 type ApiResult<T> = Result<T, (StatusCode, String)>;
+const COMPUTE_BUSY: &str = "计算任务正在运行，请稍后重试";
+const INTERACTIVE_WAIT: Duration = Duration::from_secs(20);
+const INTERACTIVE_QUEUE: usize = 4;
+
 #[derive(Clone)]
 struct App {
     python: String,
     compute: Arc<Semaphore>,
+    interactive_queue: Arc<Semaphore>,
     native: Arc<Semaphore>,
     compatibility: Arc<Mutex<Option<Worker>>>,
 }
@@ -677,11 +682,27 @@ async fn bridge(
     ip: &str,
     body: &[u8],
 ) -> ApiResult<Response> {
-    let _permit = state
-        .compute
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| err(503, "计算任务正在运行，请稍后重试"))?;
+    let interactive = (method == "POST" && path == "/api/plans/generate")
+        || (method == "GET"
+            && (path == "/api/recommendations/issues"
+                || path.starts_with("/api/recommendations/issues/")
+                || path.starts_with("/api/recommendations/frozen-pools/")));
+    let _permit = if interactive {
+        // Let ordinary interactions wait for the shared worker without increasing memory use.
+        let _queued = state
+            .interactive_queue
+            .try_acquire()
+            .map_err(|_| err(503, COMPUTE_BUSY))?;
+        tokio::time::timeout(INTERACTIVE_WAIT, state.compute.acquire())
+            .await
+            .map_err(|_| err(503, COMPUTE_BUSY))?
+            .map_err(|_| err(503, COMPUTE_BUSY))?
+    } else {
+        state
+            .compute
+            .try_acquire()
+            .map_err(|_| err(503, COMPUTE_BUSY))?
+    };
     let payload = json!({"method":method,"path":path,"query":query,"headers":headers.iter().filter_map(|(k,v)|v.to_str().ok().map(|v|(k.as_str(),v))).collect::<Vec<_>>(),"client":ip,"body":STANDARD.encode(body)});
     let mut guard = state.compatibility.lock().await;
     if let Some(worker) = guard.as_mut() {
@@ -942,6 +963,7 @@ async fn main() -> io::Result<()> {
     let state = App {
         python: std::env::var("LOTTERY_PYTHON").unwrap_or_else(|_| "python".into()),
         compute: Arc::new(Semaphore::new(1)),
+        interactive_queue: Arc::new(Semaphore::new(INTERACTIVE_QUEUE)),
         native: Arc::new(Semaphore::new(16)),
         compatibility: Arc::new(Mutex::new(None)),
     };
@@ -966,7 +988,7 @@ mod bridge_tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
-    async fn cancelled_exchange_cannot_become_the_next_requests_response() {
+    async fn queued_review_recovers_after_a_cancelled_exchange() {
         struct Scratch(PathBuf);
         impl Drop for Scratch {
             fn drop(&mut self) {
@@ -1004,6 +1026,7 @@ for line in sys.stdin:
         let app = App {
             python: program.to_string_lossy().into_owned(),
             compute: Arc::new(Semaphore::new(1)),
+            interactive_queue: Arc::new(Semaphore::new(INTERACTIVE_QUEUE)),
             native: Arc::new(Semaphore::new(16)),
             compatibility: Arc::new(Mutex::new(None)),
         };
@@ -1027,23 +1050,27 @@ for line in sys.stdin:
         })
         .await
         .unwrap();
-        first.abort();
-        let _ = first.await;
-        let response = bridge(
+        let headers = HeaderMap::new();
+        let queued = bridge(
             &app,
             "GET",
-            "/second",
+            "/api/recommendations/issues",
             "",
-            &HeaderMap::new(),
+            &headers,
             "127.0.0.1",
             b"",
-        )
-        .await
-        .unwrap();
+        );
+        tokio::pin!(queued);
+        assert!(tokio::time::timeout(Duration::from_millis(30), &mut queued)
+            .await
+            .is_err());
+        first.abort();
+        let _ = first.await;
+        let response = queued.await.unwrap();
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         assert_eq!(
             serde_json::from_slice::<Value>(&body).unwrap()["path"],
-            "/second"
+            "/api/recommendations/issues"
         );
     }
 }
