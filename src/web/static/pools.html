@@ -11,17 +11,15 @@ button,select,input{font:inherit;padding:6px 10px;border:1px solid #aeb8c8;borde
 label{display:inline-flex;flex-direction:column;gap:4px;font-size:13px;color:#5b677a}
 .card{background:white;padding:18px;border:1px solid #dde3ed;border-radius:12px;margin:14px 0}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.muted{color:#5b677a;font-size:13px}.notice{padding:10px 12px;background:#fff5dc;border-radius:7px;font-size:14px}.error{color:#991b1b;background:#fff1f2;padding:10px 12px;border-radius:7px}
-.tabs{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}
-.issue-draw{margin:6px 0 0}.issue-draw .draw{margin:6px 0 0}
-#opened-pool p{margin:.35rem 0}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;position:sticky;top:0;z-index:4;background:#f4f6fa;padding:8px 0}
 .tabs button[aria-selected="true"]{background:#243047;color:white;border-color:#243047}
-#frozen-pools button[aria-pressed="true"]{border-color:#475569;background:#eef2ff}
 .scroll{overflow:auto;max-height:440px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px 9px;text-align:left;border-bottom:1px solid #e2e8f0;white-space:nowrap}th{background:#edf1f7;position:sticky;top:0;z-index:1}
 .dist-head,.dist-row{display:grid;grid-template-columns:minmax(8.5em,14em) minmax(0,1fr) 2.6em;gap:8px;align-items:center}
 .dist-head{font-size:11px;color:#5b677a;padding:0 4px 2px}
 .dist-ticks{display:flex;justify-content:space-between}
 .dist-row{width:100%;border:0;border-radius:4px;background:transparent;padding:0 4px;min-height:18px;text-align:left;font:inherit;color:inherit}
 .dist-row.selected{background:#eef2ff}
+.dist-row.observe,.rank-line.observe{box-shadow:inset 3px 0 #b45309}
 .dist-name{font-size:12px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dist-track{position:relative;height:12px;background:#e7eef8;border-radius:2px}
 .dist-guide{position:absolute;top:0;bottom:0;width:1px;background:#94a3b8}
@@ -36,6 +34,10 @@ label{display:inline-flex;flex-direction:column;gap:4px;font-size:13px;color:#5b
 .rank-num{flex:0 0 1.7em;width:1.7em;text-align:center;font-size:12px;line-height:1.5em;font-variant-numeric:tabular-nums;border-radius:3px}
 .rank-num.hit{color:#a51414;background:#fff0ed;font-weight:700}
 .rank-num.decade{box-shadow:inset 1px 0 #94a3b8}
+.rank-num.align{box-shadow:inset 0 0 0 2px #c2410c}
+.rank-num.hit.align{background:#ffd7cc}
+.rank-num.decade.align{box-shadow:inset 1px 0 #94a3b8, inset 0 0 0 2px #c2410c}
+.rank-line.flipped{box-shadow:inset 3px 0 #1d4ed8}
 .rank-scale{color:#5b677a;font-size:10px;line-height:1.2em}
 details{margin:14px 0}details summary{cursor:pointer;font-weight:700}
 tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background:#eef2ff}td.num{text-align:right;font-variant-numeric:tabular-nums}
@@ -47,71 +49,39 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 .tag{display:inline-block;padding:1px 7px;border-radius:5px;background:#e8edf5;font-size:12px}.good{color:#166534}.bad{color:#991b1b}
 [v-cloak]{display:none}
 @media(max-width:700px){#algorithm-table .minor{display:none}#algorithm-table th,#algorithm-table td{white-space:normal}.pools{grid-template-columns:1fr}.grid80{grid-template-columns:repeat(8,minmax(0,1fr))}main{padding:0 10px}}
-</style><link rel="stylesheet" href="/static/app-shell.css?v=20261130">
-</head>
-<body class="app-page"><header class="app-shell"><nav aria-label="常用功能">
-<a href="/" class="app-brand">快乐8</a>
-<a href="/pools" aria-current="page">冻结号码</a>
-<a href="/">生成方案</a>
-<a href="/?tab=records">方案库</a>
-<a href="/reviews">对奖</a>
-<details class="app-more"><summary>更多</summary><div class="app-more-menu">
-<a href="/?tab=draws">开奖历史</a>
-<a href="/trials#live-review">实际成绩</a>
-<a href="/research">研究档案</a>
-<a href="/?tab=settings">设置</a>
-</div></details>
-</nav></header>
-<main id="app" v-cloak>
-
-<h1 class="app-section-title">冻结号码</h1>
+</style></head>
+<body><main id="app" v-cloak>
+<nav aria-label="页面导航"><a href="/">首页</a><a href="/pools" class="current">号码池与排序</a><a href="/reviews">单期复盘</a><a href="/trials">持续跟踪</a><a href="/research">研究结论</a></nav>
+<h1>号码池与排序</h1>
+<p class="muted">小池优先：限定号码数，再比较相同20球命中与密度，辅查覆盖5/10/15号的最小前缀。历史与验证页保留覆盖全部20个开奖号所需的最短前缀，作为附加诊断。</p>
 <p v-if="error" class="error" role="alert">{{error}}</p>
 
 <section class="card" id="issue-picker">
-<div class="row compact-fields">
-<label>期号<select v-model="issue" @change="load" :disabled="busy" id="issue-select"><option v-for="i in issueChoices" :key="i.issue" :value="i.issue">{{i.issue}}{{i.settled===false?' · 待开奖':''}}</option></select></label>
+<div class="row">
+<label>期号<select v-model="issue" @change="load" :disabled="busy" id="issue-select"><option v-for="i in overview.issues" :value="i.issue">{{i.issue}}{{i.settled?'':' · 待开奖'}}</option></select></label>
 <button @click="step(1)" :disabled="busy||!canStep(1)">上一期</button><button @click="step(-1)" :disabled="busy||!canStep(-1)">下一期</button>
-<span v-if="busy" class="muted" role="status">{{panel==='pools'?'读取冻结档案…':'加载排序研究…首次完整回放较慢'}}</span>
+<span v-if="busy" class="muted" role="status">加载中…首次完整回放需要较长时间，完成后使用缓存</span>
 </div>
 <template v-if="view">
 <p class="muted">数据截止 {{view.data_cutoff}} · {{view.status==='settled'?'已开奖':'待开奖，名次和覆盖开奖后显示'}}
 <template v-if="view.frozen_fusion.available"> · 冻结档案中的融合排序 <span :class="view.frozen_fusion.matches_recomputed?'good':'bad'">{{view.frozen_fusion.matches_recomputed?'与重算一致':'与重算不一致，以冻结档案为准'}}</span></template></p>
 <div v-if="view.draw_numbers" class="draw" id="draw-numbers" aria-label="开奖号码"><span v-for="n in view.draw_numbers">{{pad(n)}}</span></div>
 </template>
-<details v-else-if="archive?.draw_numbers" class="issue-draw"><summary>查看本期开奖号码</summary><div class="draw" id="draw-numbers" aria-label="开奖号码"><span v-for="n in archive.draw_numbers" :key="n">{{pad(n)}}</span></div></details>
 </section>
 <div class="tabs" role="tablist" aria-label="页面分区">
-<button type="button" role="tab" id="tab-pools" :aria-selected="panel==='pools'" @click="selectPanel('pools')">号码池</button>
-<button type="button" role="tab" id="tab-rank" :aria-selected="panel==='rank'" @click="selectPanel('rank')">排序回放</button>
-<button type="button" role="tab" id="tab-study" :aria-selected="panel==='study'" @click="selectPanel('study')">历史与验证</button>
+<button type="button" role="tab" id="tab-rank" :aria-selected="panel==='rank'" @click="panel='rank'">本期排序</button>
+<button type="button" role="tab" id="tab-pools" :aria-selected="panel==='pools'" @click="panel='pools'">冻结号码池<template v-if="pools.length"> · {{pools.length}}</template></button>
+<button type="button" role="tab" id="tab-study" :aria-selected="panel==='study'" @click="panel='study'">历史与验证</button>
 </div>
 
-<details v-if="panel==='study' && frozenNumbers" class="card" id="frozen-number-comparison">
-<summary>本期门槛调整试验档案</summary>
-<h2>开奖前冻结的号码排序对照</h2>
-<p class="muted">输入截止 {{frozenNumbers.data_cutoff}} · 训练截止 {{frozenNumbers.training_cutoff||'—'}}（{{frozenNumbers.training_periods}}期） · {{frozenNumbers.timely?'签署时间校验通过':'未通过开奖前签署时间校验'}}</p>
-<p v-if="!frozenNumbers.fitted" class="notice">训练样本不足，本期候选沿用原融合顺序。</p>
-<div class="row"><label>同大小号码池<select v-model.number="frozenPoolSize" id="frozen-pool-size"><option v-for="p in frozenNumbers.pools" :key="p.size" :value="p.size">前{{p.size}}球</option></select></label><a :href="'/api/recommendations/files/daily/'+frozenNumbers.issue+'.json'">原始冻结档案</a><a href="/static/research/frozen-number-rank-v1.json">历史验证报告</a></div>
-<div class="pools" v-if="frozenPool">
-<article v-for="[key,title] in [['original','原融合'],['candidate','门槛调整候选']]" :key="key" class="pool">
-<h3>{{title}} · {{frozenPool[key+'_hits']===null?'待开奖':'中 '+frozenPool[key+'_hits']+' 个'}}</h3>
-<div class="balls"><span v-for="n in frozenPool[key]" :key="n" class="ball" :class="{hit:frozenDrawSet.has(n)}">{{pad(n)}}</span></div>
-</article></div>
-<p v-if="frozenPool && frozenPool.added.length" class="muted">候选换入 {{frozenPool.added.map(pad).join('、')}}，换出 {{frozenPool.removed.map(pad).join('、')}}<template v-if="frozenPool.hit_delta!==null">，命中差 {{signed(frozenPool.hit_delta)}}</template>。</p>
-<p class="muted">候选只调整取号门槛附近的相对名次。默认使用原融合，主票组见 <a :href="'/reviews?issue='+frozenNumbers.issue+'&archive=daily#frozen-primary'">单期复盘</a>。</p>
-<details><summary>查看两组冻结80号顺序</summary><div class="rank-board" tabindex="0" aria-label="冻结排序，可左右滚动">
-<div v-for="[order,title] in [[frozenNumbers.baseline_ranking,'原融合'],[frozenNumbers.ranking,'门槛调整候选']]" :key="title" class="rank-line"><span class="rank-name">{{title}}</span><span class="rank-nums"><span v-for="(n,i) in order" :key="n" class="rank-num" :class="{hit:frozenDrawSet.has(n),decade:i>0&&i%10===0}">{{pad(n)}}</span></span></div>
-</div></details>
-</details>
-
-<details class="card" v-if="panel==='rank'&&view?.algorithms.some(a=>a.minimum_pool)" id="minimum-pool-planner">
-<summary>查看小池历史校准</summary>
+<section class="card" v-if="panel==='rank'&&view?.algorithms.some(a=>a.minimum_pool)" id="minimum-pool-planner">
+<h2>小池优先：限定上限，再尽量多中</h2>
 <div class="row">
 <label>号码池上限<select v-model.number="poolLimit" @change="load" :disabled="busy" id="pool-limit"><option v-for="k in [10,11,20,25,30,40,60,80]" :value="k">最多{{k}}球</option></select></label>
 <label>希望覆盖开奖号<select v-model.number="minimumTarget" @change="load" :disabled="busy" id="minimum-target"><option v-for="k in minimumTargets" :value="k">{{k}}个{{k===20?'（全部）':''}}</option></select></label>
 <label>历史参考覆盖水平<select v-model.number="minimumCoverage" @change="load" :disabled="busy" id="minimum-coverage"><option :value=".5">50%</option><option :value=".8">80%</option><option :value=".9">90%</option></select></label>
 <label>查看排序<select v-model="rankingSource" id="ranking-source"><option value="original">原算法排序</option><option value="candidate">最小池修正候选</option></select></label>
-<button @click="applyMinimumPool" :disabled="!currentMinimumPool">查看当前前缀</button>
+<button @click="applyMinimumPool" :disabled="!currentMinimumPool">采用当前算法最小前缀</button>
 </div>
 <p class="muted">每种算法仅用目标期以前最多120期的覆盖名次确定最小前缀，优先遵守号码池上限；参考目标所需号码过多时按上限缩池，可能漏号。样本少于30期时采用精确均匀参照。</p>
 <p class="notice">修正候选直接优化同样10/20/30球的命中密度，仍需通过全量、末400期及联合校正验证。下表为滚动重建候选池，尚未作为当期冻结推荐；本期实际冻结号码池仍在下方单列。</p>
@@ -124,7 +94,10 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 <p v-if="minimumStudy" class="muted" id="minimum-pool-history">历史统一按最多{{overview.minimum_pool.reference_pool_limit}}球、{{percent(overview.minimum_pool.reference_coverage)}}参考水平回放：覆盖{{minimumTarget}}号时，原排序平均取{{fixed(minimumStudy.windows.full.original[minimumTarget].mean_pool_size)}}球、达标{{percent(minimumStudy.windows.full.original[minimumTarget].realized_coverage)}}；修正候选平均取{{fixed(minimumStudy.windows.full.candidate[minimumTarget].mean_pool_size)}}球、达标{{percent(minimumStudy.windows.full.candidate[minimumTarget].realized_coverage)}}。本期上限和参考水平可独立选择，历史达标不保证未来。</p>
 <div class="balls" id="minimum-pool-numbers"><span v-for="n in currentMinimumPool.numbers" :key="n" class="ball" :class="{hit:drawSet.has(n)}">{{pad(n)}}</span></div>
 </template>
-</details>
+<div class="scroll"><table id="minimum-pool-table"><thead><tr><th>算法</th><th>原排序取池</th><th>修正候选取池</th><th>20球平均命中：原 / 候选</th><th>历史替换门槛</th></tr></thead><tbody>
+<tr v-for="a in view.algorithms" :key="a.name" @click="algorithm=a.name" :class="{selected:a.name===algorithm}"><td>{{a.label}}</td><td>{{a.minimum_pool?.original.size??'—'}}</td><td>{{a.minimum_pool?.candidate.size??'—'}}</td><td>{{fixed(minimumHistory(a.name,'original'))}} / {{fixed(minimumHistory(a.name,'candidate'))}}</td><td>{{a.minimum_pool?.gate.historical_pass?'历史通过，仍需未来确认':'未通过，保留研究候选'}}</td></tr>
+</tbody></table></div>
+</section>
 
 <template v-if="panel==='rank'">
 <template v-if="view">
@@ -132,11 +105,12 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 <label>排序方式<select v-model="algoSort" id="algo-sort"><option value="default">按算法分组</option><template v-if="view.status==='settled'"><option value="need20">本期全覆盖所需球数从少到多</option><option value="top20">本期前20名含开奖号从多到少</option></template><option value="history">历史平均全覆盖球数从少到多</option></select></label>
 <label>号码显示<select v-model.number="rankSpan" id="rank-span"><option :value="20">前20名</option><option :value="40">前40名</option><option :value="80">全部80名</option></select></label>
 </div>
+<template v-if="view.observational"><p v-if="view.observational.available" class="notice" id="full-history-rank-note">最下方「全历史拟合·全覆盖」用截至最新开奖的全部已开奖期重新拟合，只供观察。查看已开奖期时，该期开奖已经进入拟合，右侧全覆盖名次是样本内结果，不能与上方开奖前排序比较。待开奖期没有使用尚未开出的号码。不替换主排序，也不改冻结号码池。</p></template>
 <section class="card" v-if="view.status==='settled'" id="draw-distribution">
 <h2>开奖号在各算法中的位置</h2>
-<p class="muted">红点标出开奖号，右侧是覆盖全部20个开奖号所需的最短前缀。</p>
+<p class="muted">每行从左到右是第1名到第80名，红点是20个开奖号，灰线是第20、40、60名，右侧是盖住全部开奖号的名次。</p>
 <div class="dist-head" aria-hidden="true"><span></span><span class="dist-ticks"><span>1</span><span>20</span><span>40</span><span>60</span><span>80</span></span><span>全覆盖</span></div>
-<button type="button" v-for="a in sortedAlgorithms" :key="a.name" :class="rowClass(a,'dist-row')" @click="algorithm=a.name" :data-dist="a.name" :title="a.label">
+<button type="button" v-for="a in shownAlgorithms" :key="a.name" :class="rowClass(a,'dist-row')" @click="algorithm=a.name" :data-dist="a.name" :data-observational="a.observational?'1':'0'" :title="a.label">
 <span class="dist-name">{{a.label}}</span>
 <span class="dist-track"><i class="dist-guide" style="left:25%"></i><i class="dist-guide" style="left:50%"></i><i class="dist-guide" style="left:75%"></i><i v-for="rank in ranksOf(a)" :key="rank" class="dist-hit" :style="hitStyle(rank)"></i></span>
 <span class="dist-need">{{a.need[20]}}</span>
@@ -147,11 +121,59 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 <p class="muted">从左到右是第1名起的具体号码。已开奖时红色为开奖号，每10名有一条分隔。左右滑动可看后面的名次，算法名保持在左侧。</p>
 <div class="rank-board">
 <div class="rank-line rank-scale" aria-hidden="true"><span class="rank-name"></span><span class="rank-nums"><span v-for="i in rankSpan" :key="i" class="rank-num">{{scaleLabel(i)}}</span></span></div>
-<button type="button" v-for="a in sortedAlgorithms" :key="a.name" :class="rowClass(a,'rank-line')" @click="algorithm=a.name" :data-ranked="a.name" :title="a.label">
+<button type="button" v-for="a in shownAlgorithms" :key="a.name" :class="rowClass(a,'rank-line')" @click="algorithm=a.name" :data-ranked="a.name" :data-observational="a.observational?'1':'0'" :title="a.label">
 <span class="rank-name">{{a.label}}</span>
 <span class="rank-nums"><span v-for="(n,i) in head(a.ranking)" :key="n" :class="rankClass(i,n)" :data-hit="hitMark(n)" :data-rank="i+1">{{pad(n)}}</span></span>
 </button>
 </div>
+</section>
+<section class="card" id="flip-alignment">
+<h2>正反序对齐对照</h2>
+<template v-if="flipAlign">
+<p class="notice" id="flip-alignment-note">列、倒转方向和上下顺序按截至2026305的已开奖历史一次定死。第20列是固定正反方向后，不同开奖号最多的一列。标成反的行始终整行倒转。开奖后只把命中号码标红，不再改列、不再倒转、不再上下移动。上方全历史拟合那一行不参加。蓝色左边线表示已倒转。这一列用来查看这套固定排法对上了多少开奖号，不能当作下一期选号。不替换主排序，也不改冻结号码池。</p>
+<p v-if="view.status==='settled'" class="muted" id="flip-alignment-summary">固定列是第{{flipAlign.column}}列，镜像列是第{{flipAlign.mirror}}列。始终倒转 {{flipAlign.reversedCount}} 行。本期不同开奖号 {{flipAlign.count}} 个，命中 {{flipAlign.groupedCount}} 行。</p>
+<p v-else class="muted" id="flip-alignment-pending">待开奖。列、倒转方向和行序都已固定，开奖后只标红。</p>
+<div v-if="view.status==='settled'" class="balls" id="flip-column-numbers"><span v-for="n in flipAlign.numbers" class="ball hit">{{pad(n)}}</span></div>
+<div class="rank-board">
+<div class="rank-line rank-scale" aria-hidden="true"><span class="rank-name"></span><span class="rank-nums"><span v-for="i in 80" :key="'flip-scale-'+i" :class="flipScaleClass(i)">{{alignScaleLabel(i)}}</span></span></div>
+<button type="button" v-for="line in flipAlign.lines" :key="line.name" :class="flipRowClass(line)" @click="algorithm=line.name" :data-flip-row="line.name" :data-flipped="line.reversed?'1':'0'" :data-grouped="line.grouped?'1':'0'" :title="line.label">
+<span class="rank-name">{{line.reversed?'反 · ':''}}{{line.label}}</span>
+<span class="rank-nums"><span v-for="(n,i) in line.ranking" :key="line.name+'-'+n" :class="flipCellClass(i,n)" :data-flip-hit="hitMark(n)" :data-flip-rank="i+1">{{pad(n)}}</span></span>
+</button>
+</div>
+</template>
+</section>
+<section class="card" id="repeat-alignment">
+<h2>固定行序对照</h2>
+<template v-if="repeatAlign">
+<p class="notice" id="repeat-alignment-note">上下顺序也按截至2026305的已开奖历史一次定死，让第20列里相邻两行尽量多次出现同一个开奖号。倒转哪些行与上一张相同，也已经固定。开奖后不改顺序，只标红。全历史拟合那一行不参加。这一列用来查看这套固定排法对上了多少开奖号，不能当作下一期选号。不替换主排序，也不改冻结号码池。</p>
+<p v-if="view.status==='settled'" class="muted" id="repeat-alignment-summary">行序固定。第{{repeatAlign.column}}列本期命中 {{repeatAlign.groupedCount}} 行，不同开奖号 {{repeatAlign.count}} 个。</p>
+<p v-else class="muted" id="repeat-alignment-pending">待开奖。行序和倒转方向都已固定，开奖后只标红。</p>
+<div v-if="view.status==='settled'" class="balls" id="repeat-column-numbers"><span v-for="n in repeatAlign.numbers" class="ball hit">{{pad(n)}}</span></div>
+<div class="rank-board">
+<div class="rank-line rank-scale" aria-hidden="true"><span class="rank-name"></span><span class="rank-nums"><span v-for="i in 80" :key="'repeat-scale-'+i" :class="repeatScaleClass(i)">{{alignScaleLabel(i)}}</span></span></div>
+<button type="button" v-for="line in repeatAlign.lines" :key="line.name" :class="repeatRowClass(line)" @click="algorithm=line.name" :data-repeat-row="line.name" :data-flipped="line.reversed?'1':'0'" :data-grouped="line.grouped?'1':'0'" :title="line.label">
+<span class="rank-name">{{line.reversed?'反 · ':''}}{{line.label}}</span>
+<span class="rank-nums"><span v-for="(n,i) in line.ranking" :key="line.name+'-'+n" :class="repeatCellClass(i,n)" :data-repeat-hit="hitMark(n)" :data-repeat-rank="i+1">{{pad(n)}}</span></span>
+</button>
+</div>
+</template>
+</section>
+<section class="card" id="issue-best">
+<h2>本期最优列</h2>
+<template v-if="issueBest">
+<p class="notice" id="issue-best-note">开奖后，在80列正序里选出不同开奖号最多的一列。并列时命中行更多的优先，仍相同则取列号更小的一列。不倒转，也不调整算法上下位置。全历史拟合那一行不参加。这一列要等本期开奖才知道，不能当作下一期选号。不替换主排序，也不改冻结号码池。</p>
+<p class="muted" id="issue-best-summary">本期最优列是第{{issueBest.column}}列。不同开奖号 {{issueBest.count}} 个，命中 {{issueBest.grouped}} 行。{{issueBest.tieText}}</p>
+<div class="balls" id="issue-best-numbers"><span v-for="n in issueBest.numbers" class="ball hit">{{pad(n)}}</span></div>
+<div class="rank-board">
+<div class="rank-line rank-scale" aria-hidden="true"><span class="rank-name"></span><span class="rank-nums"><span v-for="i in 80" :key="'best-scale-'+i" :class="bestScaleClass(i)">{{bestScaleLabel(i)}}</span></span></div>
+<button type="button" v-for="line in issueBest.lines" :key="line.name" :class="bestRowClass(line)" @click="algorithm=line.name" :data-best-row="line.name" :data-best-hit="line.grouped?'1':'0'" :title="line.label">
+<span class="rank-name">{{line.label}}</span>
+<span class="rank-nums"><span v-for="(n,i) in line.ranking" :key="line.name+'-'+n" :class="bestCellClass(i,n)" :data-best-rank="i+1">{{pad(n)}}</span></span>
+</button>
+</div>
+</template>
+<p v-else class="muted" id="issue-best-pending">待开奖，还没有开奖号可用来算本期最优列。</p>
 </section>
 <details class="card" v-if="view.status==='settled'" id="algorithm-coverage">
 <summary>覆盖数字对照</summary>
@@ -159,7 +181,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 <div class="scroll"><table id="algorithm-table"><thead><tr><th>算法</th>
 <template v-if="view.status==='settled'"><th v-for="k in targets" :class="{minor:k<20}">覆盖{{k}}个</th></template>
 <th>历史平均全覆盖</th><th v-if="view.status==='settled'">前20名含开奖号</th></tr></thead>
-<tbody><tr v-for="a in sortedAlgorithms" :key="a.name" :class="rowClass(a,'')" @click="algorithm=a.name" :data-algorithm="a.name">
+<tbody><tr v-for="a in shownAlgorithms" :key="a.name" :class="rowClass(a,'')" @click="algorithm=a.name" :data-algorithm="a.name" :data-observational="a.observational?'1':'0'">
 <td>{{a.label}}</td>
 <template v-if="view.status==='settled'"><td v-for="k in targets" :class="['num',{minor:k<20}]">前{{a.need[k]}}名</td></template>
 <td class="num">{{histLabel(a)}}</td>
@@ -171,7 +193,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 <h2>各算法本期排序</h2>
 <p class="muted">待开奖，名次和开奖号位置在开奖后显示。救援与构票权衡变体只改候选池，排序与自适应融合相同。</p>
 <div class="scroll"><table id="algorithm-table"><thead><tr><th>算法</th><th>历史平均全覆盖</th></tr></thead>
-<tbody><tr v-for="a in sortedAlgorithms" :key="a.name" :class="rowClass(a,'')" @click="algorithm=a.name" :data-algorithm="a.name">
+<tbody><tr v-for="a in shownAlgorithms" :key="a.name" :class="rowClass(a,'')" @click="algorithm=a.name" :data-algorithm="a.name" :data-observational="a.observational?'1':'0'">
 <td>{{a.label}}</td><td class="num">{{histLabel(a)}}</td></tr>
 <tr class="muted"><td>均匀理论期望</td><td class="num">{{fixed(view.uniform_reference.expected_prefix[20])}}</td></tr>
 </tbody></table></div>
@@ -196,38 +218,26 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 </template>
 
 <template v-if="panel==='pools'">
-<section class="card" v-if="issue" id="frozen-pools">
-<h2>本期号码池</h2>
+<section class="card" v-if="view" id="frozen-pools">
+<h2>本期实际冻结号码池</h2>
 <p v-if="poolsBusy" class="muted">读取冻结档案…</p>
 <p v-else-if="poolsMessage" class="notice">{{poolsMessage}}</p>
 <template v-else-if="pools.length">
-<p v-if="archive" class="muted">{{issue}}期 · {{archive.draw_numbers?'已开奖':'待开奖'}} · {{archive.provenance?.publication_order_verified?'签署时间已校验':'开奖前签署时间未验证'}}</p>
-
-<div class="row" v-if="compactPool||primaryPool">
-<button v-if="compactPool" @click="selectPool(compactPool.name)" :aria-pressed="openedPool?.name===compactPool.name">20球小池 · ¥{{compactPool.cost}}</button>
-<button v-if="primaryPool&&primaryPool!==compactPool" @click="selectPool(primaryPool.name)" :aria-pressed="openedPool?.name===primaryPool.name">主覆盖方案 · {{primaryPool.unique_numbers.length}}球 · ¥{{primaryPool.cost}}</button>
-</div>
+<div class="row"><label>筛选<input v-model="poolSearch" type="search" placeholder="方案名" id="pool-search"></label>
+<label>排序<select v-model="poolSort" id="pool-sort"><option value="size">号码数从少到多</option><option value="covered" v-if="view.draw_numbers">覆盖开奖号从多到少</option><option value="name">方案名</option></select></label></div>
+<p class="muted">共 {{shownPools.length}} 个方案。点选一行查看号码，号码按从小到大排列。</p>
+<div class="scroll"><table id="pool-list"><thead><tr><th>方案</th><th>号码数</th><th v-if="view.draw_numbers">覆盖开奖号</th><th>注数 / 成本</th></tr></thead>
+<tbody><tr v-for="p in shownPools" :key="p.name" :data-pool="p.name" :class="{selected:isOpenPool(p)}" @click="openPool=p.name"><td>{{strategyName(p.name)}}</td><td class="num">{{p.unique_numbers.length}}</td><td v-if="view.draw_numbers" class="num">{{p.covered_winner_count}} / 20</td><td>{{p.bets}}注 / ¥{{p.cost}}</td></tr></tbody></table></div>
 <article v-if="openedPool" class="pool" id="opened-pool" style="margin-top:12px">
 <h3>{{strategyName(openedPool.name)}}</h3>
-<p>{{openedPool.bets}}注 / ¥{{openedPool.cost}} · {{openedPool.unique_numbers.length}}球 · 同大小均匀期望 {{openedPool.unique_numbers.length/4}} 个</p>
-<p v-if="openedPool.covered_winner_count!=null"><strong>本期中 {{openedPool.covered_winner_count}} / 20 个</strong><template v-if="openedPool.net_profit!=null"> · 基础奖金 ¥{{openedPool.total_prize}} · 净额 {{openedPool.net_profit}} 元</template></p>
-<div class="balls"><span v-for="n in openedPool.unique_numbers" :key="n" class="ball" :class="{hit:archiveDrawSet.has(n)}">{{pad(n)}}</span></div>
-<p v-if="archive"><a :href="'/reviews?issue='+issue+'&archive=daily&strategy='+encodeURIComponent(openedPool.name)">查看冻结票组与对奖</a> · <a :href="'/trials?strategy='+encodeURIComponent(openedPool.name)+'#live-review'">查看实际成绩</a></p>
+<p class="muted">{{openedPool.bets}}注 / ¥{{openedPool.cost}} · {{openedPool.unique_numbers.length}}个号码<template v-if="view.draw_numbers"> · 覆盖开奖号 <strong>{{openedPool.covered_winner_count}}</strong> / 20 · 均匀期望 {{fixed(openedPool.unique_numbers.length/4)}}</template></p>
+<div class="balls"><span v-for="n in openedPool.unique_numbers" class="ball" :class="{hit:drawSet.has(n)}">{{pad(n)}}</span></div>
 </article>
-<p class="muted">融合选号尚未证实优于均匀对照。</p>
-<details><summary>查看全部 {{pools.length}} 个冻结方案</summary>
-<div class="row"><label>筛选<input v-model="poolSearch" type="search" placeholder="方案名" id="pool-search"></label>
-<label>排序<select v-model="poolSort" id="pool-sort"><option value="size">号码数从少到多</option><option value="covered" v-if="archive?.draw_numbers">覆盖开奖号从多到少</option><option value="name">方案名</option></select></label></div>
-<p class="muted">共 {{shownPools.length}} 个方案。选择方案可在上方查看号码。</p>
-<div class="scroll compact-table" tabindex="0" role="region" aria-label="冻结方案列表"><table id="pool-list"><thead><tr><th>方案</th><th>号码数</th><th v-if="archive?.draw_numbers">覆盖开奖号</th><th>注数 / 成本</th></tr></thead>
-<tbody><tr v-for="p in shownPools" :key="p.name" :data-pool="p.name" :class="{selected:isOpenPool(p)}"><td><button @click="openPool=p.name">{{strategyName(p.name)}}</button></td><td class="num">{{p.unique_numbers.length}}</td><td v-if="archive?.draw_numbers" class="num">{{p.covered_winner_count}} / 20</td><td>{{p.bets}}注 / ¥{{p.cost}}</td></tr></tbody></table></div>
-</details>
 </template>
 </section>
 </template>
 
 <template v-if="panel==='study'">
-<section class="card"><h2>门槛调整研究</h2><p>2036期回放的20球结果低于5个均匀期望，末400期平均比原融合少中0.0075个。候选未通过验证。<a href="/static/research/frozen-number-rank-v1.json">历史验证报告</a></p></section>
 <section class="card" v-if="overview.report" id="history-summary">
 <h2>历史汇总 · {{overview.report.periods}}期严格滚动（{{overview.report.first_issue}}～{{overview.report.last_issue}}）</h2>
 <p class="muted">平均需要前多少名才覆盖k个开奖号；括号内为与均匀期望之差，负数表示更少。{{overview.report.inference}}</p>
@@ -264,28 +274,48 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}tr.selected{background
 </main>
 <script>
 Vue.createApp({
-  data(){return {overview:{issues:[]},archiveIssues:[],archive:null,view:null,issue:'',algorithm:'fusion_adaptive',algoSort:'default',prefix:20,layout:'rank',panel:'pools',
-    pools:[],poolsBusy:false,poolsMessage:'',frozenNumbers:null,frozenPoolSize:20,poolSearch:'',poolSort:'size',openPool:'',rankSpan:80,busy:false,error:'',targets:[10,15,18,20],seq:0,
+  data(){return {overview:{issues:[]},view:null,issue:'',algorithm:'fusion_adaptive',algoSort:'default',prefix:20,layout:'rank',panel:'rank',
+    fixedAlignColumn:20,
+    fixedAlignReverse:['single:omission','fusion_adaptive','weight_perturbed','without:hot_number','without:cold_number','without:omission','without:follow_last','without:avoid_last_hot','marginal_eb','pooled_logistic','ridge_rank','pairwise_rank'],
+    fixedAlignOrder:['ridge_rank','pairwise_rank','transition_ridge','single:cold_number','fusion_adaptive','weight_perturbed','pooled_logistic','without:odd_even_balance','single:zone_rotation','without:cold_number','without:omission','without:avoid_last_hot','single:omission','without:follow_last','without:hot_number','single:hot_number','fusion_equal','single:odd_even_balance','without:zone_rotation','single:avoid_last_hot','marginal_eb','uniform','cover_rank','single:follow_last'],
+    pools:[],poolsBusy:false,poolsMessage:'',poolSearch:'',poolSort:'size',openPool:'',rankSpan:80,busy:false,error:'',targets:[10,15,18,20],seq:0,
     pairwiseStudy:null,pairwiseError:'',coverStudy:null,coverError:'',minimumTarget:5,minimumCoverage:.5,poolLimit:20,minimumTargets:[5,10,15,18,20],rankingSource:'original',readQueue:null}},
   computed:{
-    issueChoices(){
-      const choices=this.panel!=='pools'&&this.overview.issues.length?this.overview.issues:this.archiveIssues;
-      return this.issue&&!choices.some(row=>row.issue===this.issue)?[{issue:this.issue},...choices]:choices;
-    },
-    archiveDrawSet(){return new Set(this.archive?.draw_numbers||[])},
-    compactPool(){return this.pools.find(p=>p.name==='efficiency:model:2'&&p.unique_numbers.length===20)},
-    primaryPool(){return this.pools.find(p=>p.name===this.archive?.primary_recommendation?.strategy)},
-    frozenPool(){return this.frozenNumbers?.pools.find(p=>p.size===this.frozenPoolSize)},
-    frozenDrawSet(){return new Set(this.frozenNumbers?.draw_numbers||[])},
     currentMinimumPool(){return this.selected?.minimum_pool?.[this.rankingSource]},
     minimumStudy(){return this.overview.minimum_pool?.algorithms[this.algorithm]},
     drawSet(){return new Set(this.view?.draw_numbers||[])},
-    selected(){return this.sortedAlgorithms.find(a=>a.name===this.algorithm)},
+    selected(){return this.shownAlgorithms.find(a=>a.name===this.algorithm)},
+    shownAlgorithms(){const extra=this.view?.observational?.available? [this.view.observational] : [];
+      return this.sortedAlgorithms.concat(extra)},
     sortedAlgorithms(){const list=[...(this.view?.algorithms||[])];
       if(this.algoSort==='need20'&&this.view?.status==='settled')list.sort((a,b)=>a.need[20]-b.need[20]);
       if(this.algoSort==='top20'&&this.view?.status==='settled')list.sort((a,b)=>this.topHits(b)-this.topHits(a)||a.need[20]-b.need[20]);
       if(this.algoSort==='history')list.sort((a,b)=>this.hist(a.name,20).mean-this.hist(b.name,20).mean);
       return list},
+    flipAlign(){return this.alignPlan(this.view?.algorithms||[])},
+    issueBest(){
+      if(this.view?.status!=='settled'||!this.view.draw_numbers)return null;
+      const rows=(this.view.algorithms||[]).filter(a=>Array.isArray(a.ranking)&&a.ranking.length===80);
+      if(!rows.length)return null;
+      const draw=this.drawSet,scores=[];
+      for(let column=1;column<=80;column++){
+        const seen=new Set();let grouped=0;
+        for(const a of rows){const n=a.ranking[column-1];if(draw.has(n)){seen.add(n);grouped++;}}
+        scores.push({column,count:seen.size,grouped,numbers:[...seen].sort((a,b)=>a-b)});
+      }
+      let best=scores[0];
+      for(const plan of scores){
+        const better=plan.count>best.count||(plan.count===best.count&&plan.grouped>best.grouped)||(plan.count===best.count&&plan.grouped===best.grouped&&plan.column<best.column);
+        if(better)best=plan;
+      }
+      const tied=scores.filter(plan=>plan.count===best.count).length;
+      const lines=rows.map(a=>({name:a.name,label:a.label,ranking:a.ranking,shown:a.ranking[best.column-1],grouped:draw.has(a.ranking[best.column-1])}));
+      return {...best,tied,columns:[best.column],lines,tieText:tied>1?('另有 '+(tied-1)+' 列的不同开奖号同样多。'):'这一期没有别的列比它更多。'};
+    },
+    repeatAlign(){const plan=this.alignPlan(this.view?.algorithms||[]);if(!plan)return null;
+      const rank=new Map(this.fixedAlignOrder.map((name,i)=>[name,i]));
+      const lines=plan.lines.slice().sort((a,b)=>(rank.has(a.name)?rank.get(a.name):1000)-(rank.has(b.name)?rank.get(b.name):1000));
+      return {...plan,lines}},
     balls(){if(!this.selected)return[];const rows=this.displayRanking(this.selected).map((n,i)=>({number:n,rank:i+1,hit:this.drawSet.has(n)}));
       return this.layout==='number'?rows.sort((a,b)=>a.number-b.number):rows},
     prefixHits(){return this.selected?this.displayRanking(this.selected).slice(0,this.prefix).filter(n=>this.drawSet.has(n)).length:0},
@@ -296,44 +326,64 @@ Vue.createApp({
   },
   watch:{prefix(v){if(!Number.isInteger(v)||v<1)this.prefix=1;else if(v>80)this.prefix=80}},
   async mounted(){
-    this.busy=true;
-    try{
+    try{this.busy=true;
+      try{this.pairwiseStudy=await this.read('/api/recommendations/pairwise-rank')}catch(e){this.pairwiseError=e.message}
+      try{this.coverStudy=await this.read('/api/recommendations/cover-rank')}catch(e){this.coverError=e.message}
       const hash=location.hash.replace('#','');
-      if(['history-summary','pairwise-rank-evaluation','cover-rank-evaluation','frozen-number-comparison'].includes(hash))this.panel='study';
-      else if(['ranked-numbers','minimum-pool-planner','draw-distribution'].includes(hash))this.panel='rank';
-      const index=await this.read('/api/recommendations/issues');
-      this.archiveIssues=index.issues.map(row=>({...row,settled:row.status==='settled'}));
+      if(hash==='frozen-pools'||hash==='pool-list')this.panel='pools';
+      else if(['history-summary','pairwise-rank-evaluation','cover-rank-evaluation'].includes(hash))this.panel='study';
+      this.overview=await this.read('/api/recommendations/rank-coverage');
       const wanted=new URLSearchParams(location.search).get('issue');
-      this.issue=/^\d{7}$/.test(wanted||'')?wanted:
-        this.archiveIssues.find(i=>!i.missing_auto_archive)?.issue||this.archiveIssues[0]?.issue||'';
-      if(this.issue)await this.load();
-      if(hash==='frozen-number-comparison'&&this.frozenNumbers&&this.panel==='study'){
-        await this.$nextTick();
-        const comparison=document.getElementById(hash);
-        if(comparison){comparison.open=true;comparison.scrollIntoView()}
-      }
-    }
+      this.issue=this.overview.issues.some(i=>i.issue===wanted)?wanted:this.overview.issues[0]?.issue||'';
+      if(this.issue)await this.load()}
     catch(e){this.error=e.message}finally{this.busy=false}
   },
   methods:{
     displayRanking(a){return this.rankingSource==='candidate'&&a.minimum_pool?a.minimum_pool.candidate_ranking:a.ranking},
     displayNeed(a){return this.rankingSource==='candidate'&&a.minimum_pool?a.minimum_pool.candidate_need:a.need},
     applyMinimumPool(){if(this.currentMinimumPool)this.prefix=this.currentMinimumPool.size},
-    showAlgorithm(name){this.algorithm=name;return this.selectPanel('rank')},
-    async selectPanel(panel){
-      if(this.panel===panel)return;
-      this.panel=panel;
-      if(this.issue)await this.load();
-    },
-    selectPool(name){this.poolSearch='';this.openPool=name},
-    rowClass(a, base){return [base, a.name===this.algorithm?'selected':''].filter(Boolean).join(' ')},
-    histLabel(a){return this.fixed(this.hist(a.name,20).mean)},
+    minimumHistory(name,kind){return this.overview.minimum_pool?.algorithms[name]?.windows.full.fixed_pools[kind]['20'].mean_hits},
+    showAlgorithm(name){this.algorithm=name;this.panel='rank'},
+    rowClass(a, base){return [base, a.name===this.algorithm?'selected':'', a.observational?'observe':''].filter(Boolean).join(' ')},
+    histLabel(a){return a.observational?'样本内':this.fixed(this.hist(a.name,20).mean)},
     ranksOf(a){return a.winning_ranks||[]},
     hitStyle(rank){return {left:((rank-.5)/80*100)+'%'}},
     head(ranking){const n=Number(this.rankSpan)||80;return (ranking||[]).slice(0,n)},
     scaleLabel(i){return i===1||i%10===0?String(i):''},
     hitMark(n){return this.drawSet.has(n)?'1':'0'},
     rankClass(i,n){return ['rank-num',this.drawSet.has(n)?'hit':'',i>0&&i%10===0?'decade':''].filter(Boolean).join(' ')},
+    alignScaleLabel(i){const column=this.flipAlign?this.flipAlign.column:0;return i===column?String(i):this.scaleLabel(i)},
+    alignColumn(rows,draw){
+      const column=this.fixedAlignColumn,mirror=81-column,reversedNames=new Set(this.fixedAlignReverse),seen=new Set();
+      const lines=rows.map(a=>{
+        const reversed=reversedNames.has(a.name);
+        const ranking=reversed?a.ranking.slice().reverse():a.ranking;
+        const shown=ranking[column-1],grouped=draw.has(shown);
+        if(grouped)seen.add(shown);
+        return {name:a.name,label:a.label,reversed,ranking,grouped,shown};
+      });
+      const numbers=[...seen].sort((a,b)=>a-b);
+      return {column,mirror,columns:[column],numbers,count:numbers.length,lines,
+        groupedCount:lines.filter(line=>line.grouped).length,
+        forwardCount:lines.filter(line=>!line.reversed).length,
+        reversedCount:lines.filter(line=>line.reversed).length};
+    },
+    alignPlan(rows){
+      if(!this.view)return null;
+      const list=rows.filter(a=>Array.isArray(a.ranking)&&a.ranking.length===80);
+      if(!list.length)return null;
+      return this.alignColumn(list,this.drawSet);
+    },
+    flipRowClass(line){return ['rank-line',line.name===this.algorithm?'selected':'',line.reversed?'flipped':''].filter(Boolean).join(' ')},
+    flipScaleClass(i){const columns=this.flipAlign?this.flipAlign.columns:[];return ['rank-num',columns.includes(i)?'align':''].filter(Boolean).join(' ')},
+    flipCellClass(i,n){const columns=this.flipAlign?this.flipAlign.columns:[];return ['rank-num',this.drawSet.has(n)?'hit':'',columns.includes(i+1)?'align':'',i>0&&i%10===0?'decade':''].filter(Boolean).join(' ')},
+    repeatRowClass(line){return ['rank-line',line.name===this.algorithm?'selected':'',line.reversed?'flipped':''].filter(Boolean).join(' ')},
+    repeatScaleClass(i){const columns=this.repeatAlign?this.repeatAlign.columns:[];return ['rank-num',columns.includes(i)?'align':''].filter(Boolean).join(' ')},
+    repeatCellClass(i,n){const columns=this.repeatAlign?this.repeatAlign.columns:[];return ['rank-num',this.drawSet.has(n)?'hit':'',columns.includes(i+1)?'align':'',i>0&&i%10===0?'decade':''].filter(Boolean).join(' ')},
+    bestRowClass(line){return ['rank-line',line.name===this.algorithm?'selected':''].filter(Boolean).join(' ')},
+    bestScaleLabel(i){const column=this.issueBest?this.issueBest.column:0;return i===column?String(i):this.scaleLabel(i)},
+    bestScaleClass(i){const columns=this.issueBest?this.issueBest.columns:[];return ['rank-num',columns.includes(i)?'align':''].filter(Boolean).join(' ')},
+    bestCellClass(i,n){const columns=this.issueBest?this.issueBest.columns:[];return ['rank-num',this.drawSet.has(n)?'hit':'',columns.includes(i+1)?'align':'',i>0&&i%10===0?'decade':''].filter(Boolean).join(' ')},
     isOpenPool(pool){return !!this.openedPool&&this.openedPool.name===pool.name},
     pairwiseLabel(name){return {pairwise_rank:'成对学习排序（候选）',fusion_adaptive:'原自适应融合',ridge_rank:'原岭回归排序',uniform:'均匀排序对照'}[name]||name},
     coverLabel(name){return {cover_rank:'全覆盖最小池排序（候选）',fusion_adaptive:'原自适应融合',pairwise_rank:'成对学习排序',ridge_rank:'原岭回归排序',uniform:'均匀排序对照'}[name]||name},
@@ -346,48 +396,20 @@ Vue.createApp({
       }
     };const result=(this.readQueue||Promise.resolve()).then(request);
       this.readQueue=result.then(()=>undefined,()=>undefined);return result},
-    async load(){
-      const seq=++this.seq,issue=this.issue,panel=this.panel;
-      this.busy=true;this.error='';this.view=null;this.archive=null;this.pools=[];
-      this.frozenNumbers=null;this.poolsBusy=false;this.poolsMessage='';this.openPool='';this.poolSearch='';
-      const researchSection=location.hash==='#frozen-number-comparison'?location.hash:'#history-summary';
-      const section=panel==='rank'?'#ranked-numbers':panel==='study'?researchSection:'';
-      history.replaceState(null,'','/pools?issue='+issue+section);
-      try{
-        if(panel!=='rank')await this.loadPools(seq,issue);
-        if(seq!==this.seq||panel==='pools')return;
-        if(!this.overview.report){
-          const overview=await this.read('/api/recommendations/rank-coverage');
-          if(seq!==this.seq)return;
-          this.overview=overview;
-        }
-        if(panel==='study'){
-          try{if(!this.pairwiseStudy)this.pairwiseStudy=await this.read('/api/recommendations/pairwise-rank')}catch(e){this.pairwiseError=e.message}
-          if(seq!==this.seq)return;
-          try{if(!this.coverStudy)this.coverStudy=await this.read('/api/recommendations/cover-rank')}catch(e){this.coverError=e.message}
-          return;
-        }
-        const params=new URLSearchParams({minimum_target:this.minimumTarget,minimum_coverage:this.minimumCoverage,pool_limit:this.poolLimit,include_observational:false});
-        const view=await this.read('/api/recommendations/rank-coverage/'+issue+'?'+params);
-        if(seq!==this.seq)return;
-        this.view=view;
-        if(view.status!=='settled'&&['need20','top20'].includes(this.algoSort))this.algoSort='default';
-      }catch(e){if(seq===this.seq)this.error=e.message}
-      finally{if(seq===this.seq)this.busy=false}
-    },
-    async loadPools(seq,issue){this.poolsBusy=true;
-      try{const path=this.panel==='study'?'issues/'+issue+'?archive=daily':'frozen-pools/'+issue;const d=await this.read('/api/recommendations/'+path);if(seq!==this.seq)return;
-        if(d.missing){this.poolsMessage='本期没有每日冻结档案，不事后补造号码池。';return}
-        if(d.issue!==issue||d.archive_id!=='daily'||!Array.isArray(d.strategies))throw new Error('冻结档案期号或方案不一致');
-        this.archive=d;
-        this.pools=d.strategies||[];
-        this.openPool=this.compactPool?.name||this.primaryPool?.name||'';
-        if(!d.draw_numbers&&this.poolSort==='covered')this.poolSort='size';
-        if(d.frozen_number_comparison)this.frozenNumbers={...d.frozen_number_comparison,draw_numbers:d.draw_numbers,timely:d.provenance?.publication_order_verified===true}}
+    async load(){const seq=++this.seq,issue=this.issue;this.busy=true;this.error='';this.view=null;
+      history.replaceState(null,'','/pools?issue='+issue);
+      try{const params=new URLSearchParams({minimum_target:this.minimumTarget,minimum_coverage:this.minimumCoverage,pool_limit:this.poolLimit});const view=await this.read('/api/recommendations/rank-coverage/'+issue+'?'+params);if(seq!==this.seq)return;this.view=view;
+        if(view.status!=='settled'&&['need20','top20'].includes(this.algoSort))this.algoSort='default'}
+      catch(e){if(seq===this.seq)this.error=e.message}finally{if(seq===this.seq)this.busy=false}
+      if(seq===this.seq)this.loadPools(seq,issue)},
+    async loadPools(seq,issue){this.poolsBusy=true;this.poolsMessage='';this.pools=[];
+      try{const d=await this.read('/api/recommendations/issues/'+issue+'?archive=daily');if(seq!==this.seq)return;
+        if(d.missing||d.archive_id!=='daily'){this.poolsMessage='本期没有每日冻结档案，不事后补造号码池。';return}
+        this.pools=d.strategies||[]}
       catch(e){if(seq===this.seq)this.poolsMessage=/不存在|404/.test(e.message)?'本期没有每日冻结档案，不事后补造号码池。':e.message}
       finally{if(seq===this.seq)this.poolsBusy=false}},
-    canStep(d){const i=this.issueChoices.findIndex(x=>x.issue===this.issue);return i>=0&&this.issueChoices[i+d]!==undefined},
-    step(d){const i=this.issueChoices.findIndex(x=>x.issue===this.issue);this.issue=this.issueChoices[i+d].issue;this.load()},
+    canStep(d){const i=this.overview.issues.findIndex(x=>x.issue===this.issue);return i>=0&&this.overview.issues[i+d]!==undefined},
+    step(d){const i=this.overview.issues.findIndex(x=>x.issue===this.issue);this.issue=this.overview.issues[i+d].issue;this.load()},
     topHits(a){return a.ranking.slice(0,20).filter(n=>this.drawSet.has(n)).length},
     hist(name,k){return this.overview.report?.algorithms[name]?.targets[k]||{mean:NaN}},
     pad(n){return String(n).padStart(2,'0')},fixed(v){return Number.isFinite(v)?v.toFixed(2):'—'},

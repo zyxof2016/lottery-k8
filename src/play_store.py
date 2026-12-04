@@ -63,13 +63,10 @@ class PlayRecord:
     prize_total: float | None = None
     prize_complete: bool | None = None
     prize_basis: str | None = None
-    pool_metadata: dict | None = None
 
     def to_dict(self) -> dict:
         data = asdict(self)
         data["status"] = self.status.value
-        if self.pool_metadata is None:
-            data.pop('pool_metadata')
         return data
 
     @classmethod
@@ -104,7 +101,6 @@ class PlayRecord:
             official_prizes_sha256=data.get('official_prizes_sha256'),
             prize_rules=data.get('prize_rules'), floating_top_hits=data.get('floating_top_hits'),
             prize_total=data.get('prize_total'), prize_complete=data.get('prize_complete'), prize_basis=data.get('prize_basis'),
-            pool_metadata=data.get('pool_metadata'),
         )
 
     def display_numbers(self) -> str:

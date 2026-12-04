@@ -262,7 +262,7 @@ def overview(data):
             'minimum_pool': meta['minimum_pool']}
 
 
-def issue_view(data, issue, *, minimum_target=5, minimum_coverage=.5, pool_limit=20, include_observational=True):
+def issue_view(data, issue, *, minimum_target=5, minimum_coverage=.5, pool_limit=20):
     from src.minimum_pool import TARGETS as MINIMUM_TARGETS, calibrated_size, uniform_size
     uniform_size(minimum_target, minimum_coverage)
     meta, matrix = cached(data)
@@ -304,15 +304,12 @@ def issue_view(data, issue, *, minimum_target=5, minimum_coverage=.5, pool_limit
         payload = read_checked(archive)['payload']
         ranking = payload['forecast']['variants']['fusion_adaptive']['fusion_ranking']
         frozen = {'available': True, 'matches_recomputed': ranking == algorithms[ALGORITHMS.index('fusion_adaptive')]['ranking']}
-    observational = {}
-    if include_observational:
-        from src.full_history_rank import observational_ranking
-        observational['observational'] = observational_ranking(data, issue)
+    from src.full_history_rank import observational_ranking
     return {'issue': issue, 'data_cutoff': meta['data_cutoffs'][index], 'status': 'settled' if draw else 'pending',
             'draw_numbers': sorted(draw) if draw else None, 'algorithms': algorithms, 'frozen_fusion': frozen,
             'minimum_pool_settings': {'target': minimum_target, 'reference_coverage': minimum_coverage,
                                       'pool_limit': pool_limit},
-            **observational,
+            'observational': observational_ranking(data, issue),
             'same_ranking': SAME_RANKING, 'uniform_reference': meta['report']['uniform_reference']}
 
 

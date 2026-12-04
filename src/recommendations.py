@@ -45,24 +45,14 @@ def expanded(plan):
     return plan["tickets"]
 
 
-def _checked_ticket_sets(tickets):
+def review_tickets(tickets, draw_numbers=None, evidence=None, *, structural=False, issue=None, official=None):
+    """Exposure means number of actual bets containing a number, including duplicates."""
     if not tickets or any(not 1 <= len(t) <= 10 or len(t) != len(set(t))
                           or any(type(n) is not int or not 1 <= n <= 80 for n in t) for t in tickets):
         raise ValueError("票组号码或注数无效")
-    return [set(t) for t in tickets]
-
-
-def _checked_draw(draw_numbers):
     draw = None if draw_numbers is None else set(draw_numbers)
     if draw is not None and (len(draw) != 20 or any(not 1 <= n <= 80 for n in draw)):
         raise ValueError("复盘须使用20个有效开奖号码")
-    return draw
-
-
-def review_tickets(tickets, draw_numbers=None, evidence=None, *, structural=False, issue=None, official=None):
-    """Exposure means number of actual bets containing a number, including duplicates."""
-    ticket_sets = _checked_ticket_sets(tickets)
-    draw = _checked_draw(draw_numbers)
     exposures = Counter(n for t in tickets for n in t)
     union = set(exposures)
     rows = []
@@ -77,14 +67,13 @@ def review_tickets(tickets, draw_numbers=None, evidence=None, *, structural=Fals
             "uncovered_winner" if n in draw else "recommended_nonwinner" if exposures[n] else "not_selected_nonwinner")
         rows.append(row)
     ticket_rows = []
-    for index, (ticket, number_set) in enumerate(zip(tickets, ticket_sets, strict=True), 1):
-        winners = None if draw is None else number_set & draw
-        hits = None if winners is None else len(winners)
+    for index, ticket in enumerate(tickets, 1):
+        hits = None if draw is None else len(set(ticket) & draw)
         payment = None if hits is None else award(len(ticket), hits, issue, official)
         fixed = None if payment is None else payment['fixed_prize']
         top = None if hits is None else hits == len(ticket)
         ticket_rows.append({"index": index, "pick_n": len(ticket), "numbers": ticket,
-            "hit_numbers": None if winners is None else sorted(winners), "hits": hits,
+            "hit_numbers": None if draw is None else sorted(set(ticket) & draw), "hits": hits,
             "fixed_prize": fixed, "hit_top": top,
             "floating_prize":None if payment is None else payment['floating_prize'],
             "total_prize":None if payment is None else payment['total_prize'],
@@ -182,10 +171,6 @@ def daily_freeze(data, records, settings, *, clock=utc_now):
         raise ValueError("未知覆盖效率方案版本")
     from src.freeze_policy import primary_recommendation
     primary = primary_recommendation(forecast, efficiency)
-    research_comparison = {}
-    if settings.get('cutoff_rank_research') is True:
-        from src.frozen_number_rank import freeze_comparison
-        research_comparison['frozen_number_comparison'] = freeze_comparison(records, forecast, config)
     published = clock().astimezone(CHINA)
     if published < now or published >= cutoff:
         raise ValueError("计算完成已超过操作截止或时钟倒退，拒绝发布")
@@ -204,7 +189,7 @@ def daily_freeze(data, records, settings, *, clock=utc_now):
             "data_cutoff": records[-1].issue, "settings": settings, "preset_master_seed": seed,
             "preset_version": PRESET_VERSION,
             "source": source_snapshot(), "environment": environment_snapshot(), "forecast": forecast, "presets": plans,
-            "efficiency": efficiency, "primary_recommendation": primary, **research_comparison}
+            "efficiency": efficiency, "primary_recommendation": primary}
         envelope = write_new(path, payload)
     return {"status": "frozen", "issue": issue, "sha256": envelope["sha256"], "strategies": len(forecast["variants"]) + len(plans) + len(efficiency)}
 
@@ -248,56 +233,6 @@ def paths_for_issue(data, issue):
     root = data / "recommendations"
     daily = root / "daily" / f"{issue}.json"
     return ([daily] if daily.exists() else []) + sorted((root / "interactive" / issue).glob("*.json"))
-
-
-def daily_plans(payload):
-    groups = (payload['forecast']['variants'], payload['presets'], payload.get('efficiency', {}))
-    plans = {name: plan for group in groups for name, plan in group.items()}
-    if len(plans) != sum(map(len, groups)):
-        raise ValueError('冻结策略名称重复')
-    return plans
-
-
-def frozen_pool_catalog(data, issue):
-    """Serve actual archived pools without building the diagnostic review."""
-    if not re.fullmatch(r'\d{7}', issue):
-        raise ValueError('期号须为7位数字')
-    path = data / 'recommendations' / 'daily' / f'{issue}.json'
-    if not path.is_file():
-        return {'issue': issue, 'missing': True}
-    envelope = read_checked(path)
-    payload = envelope['payload']
-    if payload['kind'] != 'daily' or payload['issue'] != issue or payload['data_cutoff'] >= issue:
-        raise ValueError('每日档案期号、类型或数据截止不匹配')
-    records = load_from_csv(data / 'kl8_history.csv')
-    validate_archive_history(payload, records)
-    draw = next((r for r in records if r.issue == issue), None)
-    numbers = draw.sorted_numbers() if draw else None
-    winning_numbers = _checked_draw(numbers)
-    official = load_official_prizes(data, issue, draw)
-
-    from src.freeze_policy import checked_primary
-    from src.research.timestamp import publication_evidence
-    primary = checked_primary(payload)
-    proof = publication_evidence(path, payload['published_at'], payload.get('operational_cutoff'))
-    rows = []
-    for name, plan in daily_plans(payload).items():
-        tickets = _checked_ticket_sets(plan['tickets'])
-        union = set().union(*tickets)
-        cost = 2. * len(tickets)
-        hits = total = None
-        if winning_numbers is not None:
-            hits = len(union & winning_numbers)
-            payments = [award(len(t), len(t & winning_numbers), issue, official)['total_prize'] for t in tickets]
-            if all(payment is not None for payment in payments):
-                total = sum(payments)
-        rows.append({'name': name, 'unique_numbers': sorted(union), 'bets': len(tickets), 'cost': cost,
-                     'covered_winner_count': hits, 'total_prize': total,
-                     'net_profit': None if total is None else total - cost})
-    return {'issue': issue, 'archive_id': 'daily', 'draw_numbers': numbers, 'strategies': rows,
-            'primary_recommendation': {'strategy': primary['strategy']} if primary else None,
-            'provenance': {'sha256': envelope['sha256'],
-                           'publication_order_verified': proof['publication_order_verified']}}
 
 
 def archive_review(payload, draw, archive_sha, official=None):
@@ -600,16 +535,10 @@ def issue_detail(data, issue, archive_id=None, strategy=None):
         if baseline:
             coverage_comparison={**compare_coverage(baseline,[t['numbers'] for t in selected_tickets],draw.numbers if draw else None),
                                  'basis':'same_generation_history_only_baseline'}
-    frozen_comparison = {}
-    if key == 'daily':
-        from src.frozen_number_rank import comparison_view
-        comparison = comparison_view(envelope['payload'], response['draw_numbers'])
-        if comparison is not None:
-            frozen_comparison['frozen_number_comparison'] = comparison
     return {**response, "archive_id": key, "provenance": provenance, "compact_preview": preview,
             "correction":correction, "dispersion":dispersion, "structure":structure,"pool_review":pool_review,
             "strategies": [{"name": name, **value["summary"]} for name, value in result["strategies"].items()],
             "strategy": selected, "detail": detail,"number_explanation":explanation,
             "coverage_options":coverage_options,"coverage_comparison":coverage_comparison,"rank_quality":rank_quality,
             "cross_pool":cross_pool,"budget_curve":budget_curve,"primary_recommendation":primary,
-            "primary_review":primary_diagnostic, **frozen_comparison}
+            "primary_review":primary_diagnostic}

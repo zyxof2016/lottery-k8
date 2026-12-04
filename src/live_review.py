@@ -6,7 +6,7 @@ import re
 from src.fetcher import load_from_csv
 from src.jackpot_review import prize_split
 from src.prizes import load_official_prizes
-from src.recommendations import daily_plans, review_tickets
+from src.recommendations import review_tickets
 from src.research.audit import aware_time, digest, history_digest, read_checked
 from src.research.timestamp import verify_timestamp
 
@@ -23,6 +23,14 @@ PAIRS = (
     ('compact_minus_original', 'efficiency:compact', 'fusion_adaptive', False),
     ('model4_minus_original', 'efficiency:model:4', 'fusion_adaptive', False),
 )
+
+
+def _plans(payload):
+    groups = (payload['forecast']['variants'], payload['presets'], payload.get('efficiency', {}))
+    names = [name for group in groups for name in group]
+    if len(names) != len(set(names)):
+        raise ValueError('冻结策略名称重复')
+    return {name: plan for group in groups for name, plan in group.items()}
 
 
 def _structure(tickets):
@@ -105,7 +113,6 @@ def _aggregate(rows):
 def daily_ledger(data, limit=30):
     from src.budget_review import TIERS, aggregate_budget_steps, issued_budget_curve
     from src.compound11_followup import STRATEGIES as COMPOUND11, issued_row, followup
-    from src.frozen_number_rank import SIZES, comparison_view
     if type(limit) is not int or not 1 <= limit <= 120:
         raise ValueError('复盘窗口须为1～120期')
     records = load_from_csv(data / 'kl8_history.csv')
@@ -115,7 +122,6 @@ def daily_ledger(data, limit=30):
     issues = sorted(set(draws) | set(paths), reverse=True)[:limit]
     rows = []; aggregates = defaultdict(list); paired = defaultdict(list); compound11_rows = []
     prefix_hashes = {}; tickets_by_issue = {}; trusted = set()
-    number_comparisons = []
     for issue in issues:
         draw = draws.get(issue)
         row = {'issue': issue, 'draw_date': draw.draw_date.isoformat() if draw else None,
@@ -145,21 +151,16 @@ def daily_ledger(data, limit=30):
             reasons.append('inferred_date_mismatch')
         eligible = draw is not None and not reasons
         if not draw: reasons.append('pending_draw')
-        plans = daily_plans(payload)
         row.update(eligible_for_aggregate=eligible, archive_sha256=envelope['sha256'],
                    input_history_sha256=payload['input_history_sha256'],
                    data_cutoff=cutoff_issue, published_at=payload['published_at'], timestamp=stamp,
                    timestamp_before_operational_cutoff=timely,
                    schedule_verified=payload.get('schedule_verified', False),
-                   actual_strategy_count=len(plans),
+                   actual_strategy_count=len(_plans(payload)),
                    efficiency_version=payload.get('settings', {}).get('efficiency_version', 0),
                    raw_file=f'/api/recommendations/files/daily/{issue}.json')
-        comparison = comparison_view(payload, draw.numbers if draw else None)
-        if comparison is not None:
-            number_comparisons.append({'issue': issue, 'eligible': eligible, 'fitted': comparison['fitted'],
-                'status': comparison['status'], 'pools': comparison['pools'], 'raw_file': row['raw_file']})
         official = load_official_prizes(data, issue, draw)
-        tickets_by_issue[issue] = {n: p['tickets'] for n, p in plans.items()}
+        plans = _plans(payload); tickets_by_issue[issue] = {n: p['tickets'] for n, p in plans.items()}
         tier_details={}; compound11_details={}
         for name, plan in plans.items():
             detail = review_tickets(plan['tickets'], draw.numbers if draw else None,
@@ -204,17 +205,6 @@ def daily_ledger(data, limit=30):
             'complete_net_delta': sum(net) if net else None, 'prize_complete_pairs': len(net),
             'preserves_original_union_all': all(p['preserves_original_union'] for p in pairs) if pairs else None,
             'rows': pairs})
-    number_monitor = {}
-    if number_comparisons:
-        included = [r for r in number_comparisons if r['eligible']]
-        count = len(included)
-        number_monitor['frozen_number_monitor'] = {
-            'rows': number_comparisons, 'eligible_periods': count,
-            'fitted_periods': sum(r['fitted'] for r in included),
-            'sizes': [{'size': size, **{
-                metric: sum(r['pools'][i][metric] for r in included) / count if count else None
-                for metric in ('original_hits', 'candidate_hits', 'hit_delta')}} for i, size in enumerate(SIZES)],
-        }
     return {'available': bool(paths), 'schema_version': 1,
         'generated_at': datetime.now(timezone.utc).isoformat(), 'limit': limit,
         'scope': 'actual_daily_archives_readonly_not_preregistered_confirmation',
@@ -227,7 +217,6 @@ def daily_ledger(data, limit=30):
                         **_aggregate([v for _, v in values])} for name, values in sorted(aggregates.items())],
         'comparisons': comparisons, 'budget_steps':aggregate_budget_steps(rows),
         'compound11_monitor': followup(compound11_rows),
-        **number_monitor,
         'inference': None, 'default_replacement_allowed': False,
         'note': '仅汇总有及时独立签署、历史前缀一致且未获知本期开奖结果的每日实际冻结档案；'
                 '待开奖、缺档和未验证档案不计入均值。各策略只用其真实存在的期数，配对只用共同期。'

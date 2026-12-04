@@ -1,18 +1,18 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-test('home offers only the two requested complete compound shortcuts',async()=>{
+test('every generator preset requests only single, compound or dantuo plans',async()=>{
  let options;const calls=[];
  const context=vm.createContext({console,setTimeout:()=>{},navigator:{},
-  fetch:async(url,request)=>{calls.push(JSON.parse(request.body));return {json:async()=>({success:true,plan:{issue:'2026292'}})}},
+  authFetch:async(url,request)=>{calls.push(JSON.parse(request.body));return {json:async()=>({success:true,plan:{issue:'2026292'}})}},
   Vue:{createApp:value=>{options=value;return {mount:()=>{}}},ref:value=>({value}),reactive:value=>value,
    computed:get=>({get value(){return get()}}),onMounted:()=>{}}});
  const html=fs.readFileSync('src/web/static/index.html','utf8');
  vm.runInContext(html.match(/<script>\s*(const \{ createApp[\s\S]*?)<\/script>/)[1],context);
  const state=options.setup();state.genForm.issue='2026292';
  const presets=[...html.matchAll(/applyPreset\('([a-z0-9_]+)'\)/g)].map(m=>m[1]);
- assert.deepEqual(presets,['pick9_comp10','pick10_comp11']);
+ assert.deepEqual(presets,['small_prize_3','single_5','pick9_comp10','pick9_comp11','pick10_comp11']);
  for(const preset of presets){state.applyPreset(preset);await new Promise(setImmediate);}
- assert.deepEqual(calls.map(c=>[c.pick_n,c.mode]),[[9,'compound'],[10,'compound']]);
+ assert.deepEqual(calls.map(c=>[c.pick_n,c.mode]),[[4,'single_multi'],[10,'single_multi'],[9,'compound'],[9,'compound'],[10,'compound']]);
  assert.ok(calls.every(c=>!('plan_type' in c)));
 });
 function state(){
@@ -97,7 +97,7 @@ test('hit band and zero-hit prize stay attached to the selected issue and candid
  assert.equal(s.jackpotRowBand(s.jackpotSelectedPlan),'');
  assert.equal(s.jackpotPrizeSplit('jackpot_balanced_11'),null);
 });
-test('opening the compound replay does not run the retired batch comparison',async()=>{
+test('historical optimization waits for its tab so the single calculation worker stays available for generation',async()=>{
  let options;const calls=[];
  const context=vm.createContext({console,setTimeout:()=>{},navigator:{},
   fetch:async url=>{calls.push(url);return {ok:true,json:async()=>({backtest_results:{ready:true}})}},
@@ -107,5 +107,5 @@ test('opening the compound replay does not run the retired batch comparison',asy
  vm.runInContext(html.match(/<script>\s*(const \{ createApp[\s\S]*?)<\/script>/)[1],context);
  const s=options.setup();assert.deepEqual(calls,[]);
  s.selectTab('backtest');await new Promise(setImmediate);s.selectTab('backtest');await new Promise(setImmediate);
- assert.deepEqual(calls,[]);
+ assert.deepEqual(calls,['/api/backtest/optimization']);assert.equal(s.optimizationLoading.value,false);
 });

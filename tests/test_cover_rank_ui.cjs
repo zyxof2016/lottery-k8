@@ -130,7 +130,7 @@ test('frozen-pool frequency orders stay off the algorithm chart', () => {
   assert.deepEqual(warnings.filter(item => !item.includes('withDirectives')), []);
 });
 
-test('only causal ranks are rendered even when an older server sends an in-sample refit', () => {
+test('full-history refit is shown for observation and stays out of the causal sort', () => {
   const {state, warnings, render} = page();
   state.panel = 'rank';
   state.issue = '2026304';
@@ -146,11 +146,196 @@ test('only causal ranks are rendered even when an older server sends an in-sampl
       ranking: ranking().slice().reverse(), need: {10: 10, 15: 15, 18: 18, 20: 20}, winning_ranks: [1, 20]}};
   state.algoSort = 'need20';
   assert.equal(state.sortedAlgorithms[0].name, 'cover_rank');
+  assert.equal(state.shownAlgorithms.at(-1).name, 'full_history_cover');
   const drawn = nodes(render());
-  assert.equal(drawn.filter(node => node.props?.['data-ranked']).length, 2);
-  assert.equal(drawn.some(node => node.props?.['data-ranked'] === 'full_history_cover'), false);
-  for (const id of ['flip-alignment', 'repeat-alignment', 'issue-best', 'full-history-rank-note']) {
-    assert.equal(drawn.some(node => node.props?.id === id), false);
+  const note = textOf(drawn.find(node => node.props && node.props.id === 'full-history-rank-note'));
+  assert.match(note, /全部已开奖期重新拟合，只供观察/);
+  assert.match(note, /样本内结果/);
+  assert.match(note, /不替换主排序，也不改冻结号码池/);
+  const row = drawn.find(node => node.props && node.props['data-ranked'] === 'full_history_cover');
+  assert.equal(row.props['data-observational'], '1');
+  assert.equal(textOf(nodes(row).find(node => node.props && node.props['data-hit'])).trim(), '80');
+  assert.deepEqual(warnings.filter(item => !item.includes('withDirectives')), []);
+});
+
+test('forward and reverse alignment is a settled comparison and does not replace the ranking', () => {
+  const {state, warnings, render} = page();
+  state.panel = 'rank';
+  state.issue = '2026304';
+  state.overview = {issues: [{issue: '2026304', settled: true}, {issue: '2026305', settled: false}], report: {algorithms: {}}};
+  const draw = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+  function place(winners) {
+    const used = new Set(Object.values(winners));
+    const rest = [];
+    for (let n = 1; n <= 80; n += 1) if (!used.has(n)) rest.push(n);
+    const row = [];
+    let cursor = 0;
+    for (let pos = 1; pos <= 80; pos += 1) row.push(winners[pos] == null ? rest[cursor++] : winners[pos]);
+    return row;
   }
+  state.view = {status: 'settled', data_cutoff: '2026303', draw_numbers: draw,
+    frozen_fusion: {available: true, matches_recomputed: true},
+    uniform_reference: {expected_prefix: {10: 38.57, 15: 57.86, 18: 69.43, 20: 77.14}},
+    algorithms: [
+      {name: 'fusion_adaptive', label: '自适应融合（线上主排序）', ranking: place({61: 5, 20: 30}), need: {20: 79}, winning_ranks: draw},
+      {name: 'cover_rank', label: '全覆盖最小池排序（研究候选）', ranking: place({20: 5, 61: 30}), need: {20: 80}, winning_ranks: []},
+    ],
+    observational: {available: true, name: 'full_history_cover', label: '全历史拟合·全覆盖（仅观察）', observational: true,
+      ranking: ranking(), need: {20: 20}, winning_ranks: draw}};
+  assert.equal(state.fixedAlignColumn, 20);
+  assert.equal(state.flipAlign.column, 20);
+  assert.equal(state.flipAlign.mirror, 61);
+  assert.equal(state.flipAlign.count, 1);
+  assert.equal(JSON.stringify(state.flipAlign.numbers), '[5]');
+  assert.equal(JSON.stringify(state.flipAlign.lines.map(line => [line.name, line.reversed, line.grouped, line.ranking[19]])),
+    '[["fusion_adaptive",true,true,5],["cover_rank",false,true,5]]');
+  state.rankSpan = 20;
+  const drawn = nodes(render());
+  const note = textOf(drawn.find(node => node.props && node.props.id === 'flip-alignment-note'));
+  assert.match(note, /一次定死/);
+  assert.match(note, /第20列是固定正反方向后/);
+  assert.match(note, /开奖后只把命中号码标红/);
+  assert.match(note, /不能当作下一期选号/);
+  assert.match(note, /不替换主排序，也不改冻结号码池/);
+  const card = drawn.find(node => node.props && node.props.id === 'flip-alignment');
+  const kept = nodes(card).find(node => node.props && node.props['data-flip-row'] === 'fusion_adaptive');
+  assert.equal(kept.props['data-flipped'], '1');
+  assert.equal(kept.props['data-grouped'], '1');
+  const cells = nodes(kept).filter(node => node.props && node.props['data-flip-rank']);
+  assert.equal(cells.length, 80);
+  assert.equal(textOf(cells[19]).trim(), '05');
+  assert.equal(cells[19].props.class.includes('align'), true);
+  assert.equal(cells[0].props.class.includes('align'), false);
+  assert.equal(nodes(card).some(node => node.props && node.props['data-flip-row'] === 'full_history_cover'), false);
+  assert.equal(drawn.filter(node => node.props && node.props['data-ranked']).length, 3);
+  state.view = {status: 'pending', data_cutoff: '2026304', draw_numbers: null, frozen_fusion: {available: false},
+    uniform_reference: state.view.uniform_reference, algorithms: state.view.algorithms};
+  assert.equal(state.flipAlign.column, 20);
+  assert.equal(JSON.stringify(state.flipAlign.lines.map(line => [line.name, line.reversed, line.grouped])),
+    '[["fusion_adaptive",true,false],["cover_rank",false,false]]');
+  const pending = nodes(render());
+  assert.match(textOf(pending.find(node => node.props && node.props.id === 'flip-alignment-pending')), /开奖后只标红/);
+  assert.equal(pending.some(node => node.props && node.props['data-flip-row'] === 'fusion_adaptive'), true);
+  assert.deepEqual(warnings.filter(item => !item.includes('withDirectives')), []);
+});
+
+test('row order and reversal stack the same winning number in one column', () => {
+  const {state, warnings, render} = page();
+  state.panel = 'rank';
+  state.issue = '2026304';
+  state.overview = {issues: [{issue: '2026304', settled: true}, {issue: '2026305', settled: false}], report: {algorithms: {}}};
+  const draw = [1, 2];
+  function place(winners) {
+    const used = new Set(Object.values(winners));
+    const rest = [];
+    for (let n = 1; n <= 80; n += 1) if (!used.has(n)) rest.push(n);
+    const row = [];
+    let cursor = 0;
+    for (let pos = 1; pos <= 80; pos += 1) row.push(winners[pos] == null ? rest[cursor++] : winners[pos]);
+    return row;
+  }
+  state.view = {status: 'settled', data_cutoff: '2026303', draw_numbers: draw,
+    frozen_fusion: {available: false}, uniform_reference: {expected_prefix: {10: 38.57, 15: 57.86, 18: 69.43, 20: 77.14}},
+    algorithms: [
+      {name: 'weight_perturbed', label: '扰动权重融合', ranking: place({61: 2, 20: 9}), need: {20: 70}, winning_ranks: []},
+      {name: 'fusion_adaptive', label: '自适应融合（线上主排序）', ranking: place({61: 1, 20: 8}), need: {20: 79}, winning_ranks: []},
+      {name: 'cover_rank', label: '全覆盖最小池排序（研究候选）', ranking: place({20: 3, 61: 7}), need: {20: 80}, winning_ranks: []},
+    ],
+    observational: {available: true, name: 'full_history_cover', label: '全历史拟合·全覆盖（仅观察）', observational: true,
+      ranking: ranking(), need: {20: 20}, winning_ranks: draw}};
+  state.algoSort = 'need20';
+  assert.equal(state.repeatAlign.column, 20);
+  assert.equal(state.repeatAlign.mirror, 61);
+  assert.equal(JSON.stringify(state.repeatAlign.numbers), '[1,2]');
+  assert.equal(JSON.stringify(state.repeatAlign.lines.map(line => [line.name, line.reversed, line.grouped, line.ranking[19]])),
+    '[["fusion_adaptive",true,true,1],["weight_perturbed",true,true,2],["cover_rank",false,false,3]]');
+  assert.equal(JSON.stringify(state.flipAlign.lines.map(line => line.name)),
+    '["weight_perturbed","fusion_adaptive","cover_rank"]');
+  const drawn = nodes(render());
+  const note = textOf(drawn.find(node => node.props && node.props.id === 'repeat-alignment-note'));
+  assert.match(note, /一次定死/);
+  assert.match(note, /开奖后不改顺序/);
+  assert.match(note, /不能当作下一期选号/);
+  assert.match(note, /不替换主排序，也不改冻结号码池/);
+  const card = drawn.find(node => node.props && node.props.id === 'repeat-alignment');
+  const rows = nodes(card).filter(node => node.props && node.props['data-repeat-row']);
+  assert.deepEqual(rows.map(node => node.props['data-repeat-row']), ['fusion_adaptive', 'weight_perturbed', 'cover_rank']);
+  assert.equal(rows[0].props['data-grouped'], '1');
+  assert.equal(rows[0].props['data-flipped'], '1');
+  assert.equal(rows[1].props['data-flipped'], '1');
+  assert.equal(rows[2].props['data-grouped'], '0');
+  const cells = nodes(rows[0]).filter(node => node.props && node.props['data-repeat-rank']);
+  assert.equal(cells.length, 80);
+  assert.equal(textOf(cells[19]).trim(), '01');
+  assert.equal(cells[19].props.class.includes('align'), true);
+  const locked = state.repeatAlign.lines.map(line => [line.name, line.reversed, line.ranking[19]]);
+  state.view = {...state.view, draw_numbers: [8]};
+  assert.equal(state.repeatAlign.column, 20);
+  assert.equal(JSON.stringify(state.repeatAlign.lines.map(line => [line.name, line.reversed, line.ranking[19]])), JSON.stringify(locked));
+  assert.equal(state.repeatAlign.lines.every(line => line.grouped === false), true);
+  assert.equal(nodes(card).some(node => node.props && node.props['data-repeat-row'] === 'full_history_cover'), false);
+  state.view = {status: 'pending', data_cutoff: '2026304', draw_numbers: null, frozen_fusion: {available: false},
+    uniform_reference: state.view.uniform_reference, algorithms: state.view.algorithms};
+  assert.equal(state.repeatAlign.column, 20);
+  assert.equal(JSON.stringify(state.repeatAlign.lines.map(line => [line.name, line.reversed])),
+    '[["fusion_adaptive",true],["weight_perturbed",true],["cover_rank",false]]');
+  const pending = nodes(render());
+  assert.match(textOf(pending.find(node => node.props && node.props.id === 'repeat-alignment-pending')), /开奖后只标红/);
+  assert.equal(pending.some(node => node.props && node.props['data-repeat-row'] === 'fusion_adaptive'), true);
+  assert.deepEqual(warnings.filter(item => !item.includes('withDirectives')), []);
+});
+
+test('each settled issue marks its own best forward column without reordering', () => {
+  const {state, warnings, render} = page();
+  state.panel = 'rank';
+  state.issue = '2026305';
+  state.overview = {issues: [{issue: '2026305', settled: true}, {issue: '2026306', settled: false}], report: {algorithms: {}}};
+  function place(winners) {
+    const used = new Set(Object.values(winners));
+    const rest = [];
+    for (let n = 1; n <= 80; n += 1) if (!used.has(n)) rest.push(n);
+    const row = [];
+    let cursor = 0;
+    for (let pos = 1; pos <= 80; pos += 1) row.push(winners[pos] == null ? rest[cursor++] : winners[pos]);
+    return row;
+  }
+  state.view = {status: 'settled', data_cutoff: '2026304', draw_numbers: [1, 2],
+    frozen_fusion: {available: false}, uniform_reference: {expected_prefix: {10: 38.57, 15: 57.86, 18: 69.43, 20: 77.14}},
+    algorithms: [
+      {name: 'weight_perturbed', label: '扰动权重融合', ranking: place({5: 1, 6: 2}), need: {20: 70}, winning_ranks: []},
+      {name: 'fusion_adaptive', label: '自适应融合（线上主排序）', ranking: place({5: 2, 6: 1, 3: 1}), need: {20: 79}, winning_ranks: []},
+      {name: 'cover_rank', label: '全覆盖最小池排序（研究候选）', ranking: place({5: 9, 6: 9}), need: {20: 80}, winning_ranks: []},
+    ],
+    observational: {available: true, name: 'full_history_cover', label: '全历史拟合·全覆盖（仅观察）', observational: true,
+      ranking: place({3: 2}), need: {20: 20}, winning_ranks: [1, 2]}};
+  state.algoSort = 'need20';
+  assert.equal(state.issueBest.column, 5);
+  assert.equal(state.issueBest.count, 2);
+  assert.equal(state.issueBest.grouped, 2);
+  assert.equal(state.issueBest.tied, 2);
+  assert.equal(JSON.stringify(state.issueBest.numbers), '[1,2]');
+  assert.equal(JSON.stringify(state.issueBest.lines.map(line => [line.name, line.grouped, line.shown])),
+    '[["weight_perturbed",true,1],["fusion_adaptive",true,2],["cover_rank",false,9]]');
+  const drawn = nodes(render());
+  const note = textOf(drawn.find(node => node.props && node.props.id === 'issue-best-note'));
+  assert.match(note, /不倒转，也不调整算法上下位置/);
+  assert.match(note, /不能当作下一期选号/);
+  assert.match(note, /不替换主排序，也不改冻结号码池/);
+  assert.match(textOf(drawn.find(node => node.props && node.props.id === 'issue-best-summary')), /另有 1 列的不同开奖号同样多/);
+  const card = drawn.find(node => node.props && node.props.id === 'issue-best');
+  const rows = nodes(card).filter(node => node.props && node.props['data-best-row']);
+  assert.deepEqual(rows.map(node => node.props['data-best-row']), ['weight_perturbed', 'fusion_adaptive', 'cover_rank']);
+  assert.equal(rows[0].props['data-best-hit'], '1');
+  assert.equal(rows.every(node => node.props['data-flipped'] == null), true);
+  const cells = nodes(rows[0]).filter(node => node.props && node.props['data-best-rank']);
+  assert.equal(textOf(cells[4]).trim(), '01');
+  assert.equal(cells[4].props.class.includes('align'), true);
+  assert.equal(nodes(card).some(node => node.props && node.props['data-best-row'] === 'full_history_cover'), false);
+  state.view = {status: 'pending', data_cutoff: '2026305', draw_numbers: null, frozen_fusion: {available: false},
+    uniform_reference: state.view.uniform_reference, algorithms: state.view.algorithms};
+  assert.equal(state.issueBest, null);
+  const pending = nodes(render());
+  assert.match(textOf(pending.find(node => node.props && node.props.id === 'issue-best-pending')), /还没有开奖号可用来算本期最优列/);
+  assert.equal(pending.some(node => node.props && node.props['data-best-row']), false);
   assert.deepEqual(warnings.filter(item => !item.includes('withDirectives')), []);
 });

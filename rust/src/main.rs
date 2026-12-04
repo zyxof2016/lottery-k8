@@ -7,8 +7,12 @@ use axum::{
     response::{IntoResponse, Response},
     Json, Router,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
 use chrono::{Datelike, Local, NaiveDate, Utc};
+use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -21,6 +25,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use subtle::ConstantTimeEq;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -60,6 +65,52 @@ fn now() -> f64 {
 fn env_flag(name: &str) -> bool {
     std::env::var(name).as_deref() == Ok("1")
 }
+fn auth_path() -> PathBuf {
+    std::env::var_os("LOTTERY_AUTH_FILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("data/auth.json"))
+}
+fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let temporary = path.with_extension("tmp");
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    io::Write::write_all(&mut file, contents)?;
+    file.sync_all()?;
+    fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))?;
+    fs::rename(&temporary, path)
+}
+/// Creates the administrator account once; the password is only written to a mode-600 file.
+fn initialize_admin() -> io::Result<()> {
+    let path = auth_path();
+    if path.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut secret = [0u8; 24];
+    let mut salt = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut secret);
+    rand::thread_rng().fill_bytes(&mut salt);
+    let password = URL_SAFE_NO_PAD.encode(secret);
+    let mut hash = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, 600_000, &mut hash);
+    let config =
+        json!({"username":"admin","salt":hex::encode(salt),"password_hash":hex::encode(hash)});
+    write_private(&path, config.to_string().as_bytes())?;
+    let credentials = path.with_file_name("admin-password.txt");
+    write_private(&credentials, format!("{password}\n").as_bytes())?;
+    println!(
+        "Administrator initialized; credentials are in {} (mode 600).",
+        credentials.display()
+    );
+    Ok(())
+}
 fn read_json(path: impl AsRef<Path>) -> ApiResult<Value> {
     serde_json::from_slice(&fs::read(path).map_err(internal)?).map_err(internal)
 }
@@ -85,12 +136,34 @@ fn db(path: impl AsRef<Path>, writable: bool) -> ApiResult<Connection> {
     }
     Ok(conn)
 }
-fn write_limits_db() -> ApiResult<Connection> {
-    db("data/request_limits.sqlite3", true)
+fn auth_db() -> ApiResult<Connection> {
+    db(auth_path().with_extension("sqlite3"), true)
 }
-fn limit_writes(headers: &HeaderMap, ip: &str) -> ApiResult<()> {
-    const MAX_WRITES: i64 = 60;
-    const WINDOW_SECONDS: f64 = 60.;
+fn token(headers: &HeaderMap) -> String {
+    headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .find_map(|c| c.trim().strip_prefix("lottery_session="))
+        .unwrap_or("")
+        .to_owned()
+}
+fn active(headers: &HeaderMap) -> ApiResult<Option<String>> {
+    let token = token(headers);
+    if token.is_empty() {
+        return Ok(None);
+    }
+    auth_db()?
+        .query_row(
+            "SELECT csrf FROM sessions WHERE token=?1 AND expires>?2",
+            params![hex::encode(Sha256::digest(token.as_bytes())), now()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)
+}
+fn limit(headers: &HeaderMap, ip: &str, bucket: &str, max: i64, seconds: f64) -> ApiResult<()> {
     let ip = if env_flag("LOTTERY_TRUST_PROXY") {
         headers
             .get("x-real-ip")
@@ -99,35 +172,38 @@ fn limit_writes(headers: &HeaderMap, ip: &str) -> ApiResult<()> {
     } else {
         ip
     };
-    let mut conn = write_limits_db()?;
+    let mut conn = auth_db()?;
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(internal)?;
+    let key = format!("{bucket}:{ip}");
     let time = now();
     let row: Option<(f64, i64)> = tx
-        .query_row("SELECT started,count FROM limits WHERE key=?1", [ip], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+        .query_row(
+            "SELECT started,count FROM limits WHERE key=?1",
+            [&key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()
         .map_err(internal)?;
     let (started, count) = match row {
-        Some((start, count)) if time - start < WINDOW_SECONDS => (start, count + 1),
+        Some((start, count)) if time - start < seconds => (start, count + 1),
         _ => (time, 1),
     };
     tx.execute(
         "INSERT OR REPLACE INTO limits VALUES (?1,?2,?3)",
-        params![ip, started, count],
+        params![key, started, count],
     )
     .map_err(internal)?;
     tx.execute("DELETE FROM limits WHERE started<?1", [time - 86400.])
         .map_err(internal)?;
     tx.commit().map_err(internal)?;
-    if count > MAX_WRITES {
+    if count > max {
         return Err(err(429, "请求过于频繁，请稍后再试"));
     }
     Ok(())
 }
-fn check_write_request(method: &str, path: &str, headers: &HeaderMap, ip: &str) -> ApiResult<()> {
+fn protect(method: &str, path: &str, headers: &HeaderMap, ip: &str) -> ApiResult<()> {
     if !matches!(method, "POST" | "PUT" | "PATCH" | "DELETE") || !path.starts_with("/api/") {
         return Ok(());
     }
@@ -152,9 +228,84 @@ fn check_write_request(method: &str, path: &str, headers: &HeaderMap, ip: &str) 
             .and_then(|v| v.to_str().ok())
             != Some("https")
     {
-        return Err(err(403, "请通过 HTTPS 操作"));
+        return Err(err(403, "请通过HTTPS登录和操作"));
     }
-    limit_writes(headers, ip)
+    if path != "/api/auth/login" {
+        let csrf = active(headers)?.ok_or_else(|| err(401, "请先登录管理员"))?;
+        let provided = headers
+            .get("x-csrf-token")
+            .map(|v| v.as_bytes())
+            .unwrap_or(b"");
+        if !bool::from(csrf.as_bytes().ct_eq(provided)) {
+            return Err(err(403, "登录状态校验失败，请刷新页面"));
+        }
+        limit(headers, ip, "write", 60, 60.)?;
+    }
+    Ok(())
+}
+fn login(headers: &HeaderMap, ip: &str, body: &[u8]) -> ApiResult<Response> {
+    let input: Value = serde_json::from_slice(body).map_err(|_| err(422, "无效登录参数"))?;
+    let username = input["username"]
+        .as_str()
+        .filter(|s| s.chars().count() <= 128)
+        .ok_or_else(|| err(422, "无效用户名"))?;
+    let password = input["password"]
+        .as_str()
+        .filter(|s| s.chars().count() <= 256)
+        .ok_or_else(|| err(422, "无效密码"))?;
+    limit(headers, ip, "login", 5, 300.)?;
+    let config = read_json(auth_path())?;
+    let salt = hex::decode(
+        config["salt"]
+            .as_str()
+            .ok_or_else(|| err(503, "无效账号配置"))?,
+    )
+    .map_err(internal)?;
+    let expected = hex::decode(config["password_hash"].as_str().unwrap_or("")).map_err(internal)?;
+    let mut hash = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, 600_000, &mut hash);
+    if !bool::from(hash.as_slice().ct_eq(&expected))
+        || !bool::from(
+            username
+                .as_bytes()
+                .ct_eq(config["username"].as_str().unwrap_or("").as_bytes()),
+        )
+    {
+        return Err(err(401, "用户名或密码错误"));
+    }
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let token = URL_SAFE_NO_PAD.encode(bytes);
+    let mut csrf = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut csrf);
+    let csrf = URL_SAFE_NO_PAD.encode(csrf);
+    let conn = auth_db()?;
+    conn.execute("DELETE FROM sessions WHERE expires<?1", [now()])
+        .map_err(internal)?;
+    conn.execute(
+        "INSERT INTO sessions VALUES (?1,?2,?3)",
+        params![
+            hex::encode(Sha256::digest(token.as_bytes())),
+            csrf,
+            now() + 43200.
+        ],
+    )
+    .map_err(internal)?;
+    let mut response =
+        Json(json!({"authenticated":true,"csrf_token":csrf,"username":username})).into_response();
+    let secure = if env_flag("LOTTERY_REQUIRE_HTTPS") {
+        "; Secure"
+    } else {
+        ""
+    };
+    response.headers_mut().insert(
+        "set-cookie",
+        HeaderValue::from_str(&format!(
+            "lottery_session={token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict{secure}"
+        ))
+        .unwrap(),
+    );
+    Ok(response)
 }
 #[derive(serde::Deserialize)]
 struct CsvDraw {
@@ -424,7 +575,14 @@ fn evidence(id: &str, issue: &str, variant: &str) -> ApiResult<Option<Value>> {
         json!({"issue":issue,"variant":variant,"tickets":plan["tickets"],"numbers":numbers}),
     ))
 }
-fn native(method: &str, path: &str, query: &str) -> ApiResult<Option<Response>> {
+fn native(
+    method: &str,
+    path: &str,
+    query: &str,
+    headers: &HeaderMap,
+    ip: &str,
+    body: &[u8],
+) -> ApiResult<Option<Response>> {
     let params: std::collections::HashMap<String, String> =
         serde_urlencoded::from_str(query).map_err(|_| err(422, "无效查询参数"))?;
     let response = match (method, path) {
@@ -432,6 +590,27 @@ fn native(method: &str, path: &str, query: &str) -> ApiResult<Option<Response>> 
             Some(v) => Json(v).into_response(),
             None => return Ok(None),
         },
+        ("POST", "/api/auth/login") => login(headers, ip, body)?,
+        ("GET", "/api/auth/session") => {
+            let session = active(headers)?;
+            Json(json!({"authenticated":session.is_some(),"csrf_token":session})).into_response()
+        }
+        ("POST", "/api/auth/logout") => {
+            auth_db()?
+                .execute(
+                    "DELETE FROM sessions WHERE token=?1",
+                    [hex::encode(Sha256::digest(token(headers).as_bytes()))],
+                )
+                .map_err(internal)?;
+            let mut response = Json(json!({"authenticated":false})).into_response();
+            response.headers_mut().insert(
+                "set-cookie",
+                HeaderValue::from_static(
+                    "lottery_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict",
+                ),
+            );
+            response
+        }
         ("GET", "/api/config") => Json(if Path::new("data/config.json").exists() {
             read_json("data/config.json")?
         } else {
@@ -800,10 +979,18 @@ async fn dispatch(
         let query_copy = query.clone();
         let headers_copy = headers.clone();
         let ip_copy = ip.clone();
+        let body_copy = body.clone();
         let response = tokio::task::spawn_blocking(move || {
             let _permit = _permit;
-            check_write_request(&method_copy, &path_copy, &headers_copy, &ip_copy)?;
-            native(&method_copy, &path_copy, &query_copy)
+            protect(&method_copy, &path_copy, &headers_copy, &ip_copy)?;
+            native(
+                &method_copy,
+                &path_copy,
+                &query_copy,
+                &headers_copy,
+                &ip_copy,
+                &body_copy,
+            )
         })
         .await
         .map_err(internal)??;
@@ -861,6 +1048,11 @@ async fn dispatch(
         response
             .headers_mut()
             .insert(key, HeaderValue::from_static(value));
+    }
+    if path.starts_with("/api/auth") {
+        response
+            .headers_mut()
+            .insert("cache-control", HeaderValue::from_static("no-store"));
     }
     if response.status() == StatusCode::TOO_MANY_REQUESTS {
         response
@@ -927,8 +1119,8 @@ async fn shutdown() {
 }
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> io::Result<()> {
-    let command = std::env::args().nth(1);
-    if command.as_deref() == Some("healthcheck") {
+    let args: Vec<_> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("healthcheck") {
         use tokio::io::AsyncReadExt;
         let result = tokio::time::timeout(Duration::from_secs(4), async {
             let mut conn = tokio::net::TcpStream::connect("127.0.0.1:8000").await?;
@@ -946,20 +1138,15 @@ async fn main() -> io::Result<()> {
         }
         return Ok(());
     }
-    if let Some(command) = command {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("未知命令: {command}"),
-        ));
+    if args.get(1).map(String::as_str) == Some("init-admin") {
+        return initialize_admin();
     }
     fs::create_dir_all("data")?;
-    write_limits_db()
-        .map_err(|(_, e)| io::Error::other(e))?
-        .execute_batch(
-            "PRAGMA journal_mode=WAL;
-             CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, started REAL, count INTEGER);",
-        )
-        .map_err(io::Error::other)?;
+    initialize_admin()?;
+    {
+        let conn = auth_db().map_err(|(_, e)| io::Error::other(e))?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, csrf TEXT NOT NULL, expires REAL NOT NULL); CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, started REAL, count INTEGER);").map_err(io::Error::other)?;
+    }
     let state = App {
         python: std::env::var("LOTTERY_PYTHON").unwrap_or_else(|_| "python".into()),
         compute: Arc::new(Semaphore::new(1)),

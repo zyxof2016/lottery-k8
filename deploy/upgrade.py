@@ -26,6 +26,8 @@ compose=(release/'docker-compose.yml').read_text().replace('    build: .\n','')
 (root/'compose.yml').write_text(compose)
 (root/'.env').write_text(f"APP_VERSION={manifest['version']}\nBIND_ADDRESS=127.0.0.1\nPORT=8000\nLOTTERY_REQUIRE_HTTPS=1\nLOTTERY_TRUST_PROXY=1\nAPP_IMAGE_DIGEST={image_id}\n")
 (root/'.env').chmod(0o600)
+# Initialize credentials using the final image; no credentials are emitted.
+subprocess.run(['docker','run','--rm','-v',str(root/'data')+':/app/data',image,'/app/lottery-server','init-admin'],check=True)
 temporary=root/'current.new';temporary.symlink_to('releases/'+manifest['version']);os.replace(temporary,root/'current')
 subprocess.run(['docker','compose','--env-file','.env','-f','compose.yml','up','-d','--no-build'],cwd=root,check=True)
 for _ in range(60):
